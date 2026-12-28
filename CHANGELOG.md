@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-28)
 
 The first release. It is experimental. "Tested" means with one `045e:02fe` receiver, an Xbox One and a Series S controller, in virtual machines, on one laptop and on one PC; an entry that names one controller was tried with that one only. It is meant for systems that cannot build ruxone, the same driver in Rust.
 
@@ -21,3 +21,5 @@ Only one driver can have the receiver: remove xone and ruxone first, and restart
 - A Chatpad as a keyboard (hardware-unverified). It is off until you switch it on for one controller, because somebody nearby could imitate a Chatpad and type.
 
 Known limit: a controller whose authentication fails gets its gamepad but does not stay. When the failure was forced in a test with this driver, an Xbox One and a Series S kept leaving and coming back by themselves. Whether controllers of other makers are affected is not known.
+
+<!-- commits up to bf227864ec5e170f567444650ed600b435b0074e -->
