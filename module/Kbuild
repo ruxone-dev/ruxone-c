@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+obj-m += ruxone_c.o
+ruxone_c-y := ruxc_main.o ruxc_proto.o ruxc_wlan.o ruxc_radio.o ruxc_client.o \
+	   ruxc_gip.o ruxc_gip_sim.o ruxc_auth.o ruxc_gamepad.o \
+	   ruxc_input.o ruxc_battery.o ruxc_light.o ruxc_channel.o \
+	   ruxc_address.o ruxc_status.o ruxc_receiver.o ruxc_controller.o \
+	   ruxc_notify.o ruxc_chatpad.o ruxc_headset.o ruxc_sound.o \
+	   ruxc_controls.o ruxc_driver.o ruxc_idle.o ruxc_slot.o
+
+# `make RUXC_KUNIT=1` builds only the KUnit test module (needs CONFIG_KUNIT).
+ifneq ($(RUXC_KUNIT),)
+obj-m := ruxc_kunit.o
+endif

@@ -1,0 +1,89 @@
+name: Hardware test report
+description: Tell us whether your receiver or controller works with ruxone-c. No programming needed.
+title: "Hardware: "
+labels: ["hardware-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing! Reports of things that **don't** work are just as useful.
+        Only one receiver model, one Xbox One and one Series S controller have been tried so far: see `docs/compatibility.md` in this repository.
+  - type: dropdown
+    id: receiver
+    attributes:
+      label: Receiver
+      description: "`lsusb -d 045e:` shows the ID."
+      options:
+        - "045e:02e6 (original Xbox Wireless Adapter)"
+        - "045e:02fe (slim Xbox Wireless Adapter)"
+        - "045e:02f9 (built into a PC)"
+        - "045e:091e (built into a PC)"
+        - "Not sure"
+    validations:
+      required: true
+  - type: input
+    id: controllers
+    attributes:
+      label: Controllers
+      description: Also headsets, Chatpads and other devices you tried.
+      placeholder: "Elite Series 2"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and kernel
+      description: "`uname -r` shows the kernel."
+      placeholder: "Fedora 45, 7.3.10-300.fc45.x86_64"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of ruxone-c, and how you installed it
+      description: "`/usr/sbin/modinfo -F version ruxone_c` shows the version."
+      placeholder: "0.1.0, from source"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - "Everything I tested works"
+        - "Some things do not work"
+        - "The receiver does not start, or no controller connects"
+        - "It could not be built or installed"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Fill in what you tried and leave the rest empty.
+      value: |
+        - Receiver gets ready (`cat /sys/class/ruxone_c/rx*/state` says `ready`):
+        - Pairing (yes / no / the controller was paired before):
+        - All buttons, sticks and triggers (yes / which do not):
+        - Rumble (yes / no):
+        - Battery shown on the desktop:
+        - Reconnects after switching the controller off and on:
+        - Works after replugging the receiver:
+        - Works after sleep:
+        - Headset sound and microphone:
+        - What went wrong, or extra controls:
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Messages of the driver
+      description: Only if something does not work. `cat /sys/class/ruxone_c/rx*/state_detail` and `sudo dmesg | grep ruxone_c`. If it could not be built, what the installer said.
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I read the report. It contains no serial numbers, MAC addresses, computer or user names or other private data.
+          required: true

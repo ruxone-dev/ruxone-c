@@ -1,0 +1,15 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: GPL-2.0-or-later
+include /usr/share/dpkg/pkg-info.mk
+
+%:
+	dh $@ --buildsystem=none
+
+# DKMS takes the version from dkms.conf, the paths here from the changelog.
+override_dh_auto_install:
+	grep -qxF 'PACKAGE_VERSION="$(DEB_VERSION_UPSTREAM)"' packaging/dkms/dkms.conf
+	$(MAKE) install DESTDIR="$(CURDIR)/debian/ruxone-c-dkms" VERSION="$(DEB_VERSION_UPSTREAM)"
+
+override_dh_installdeb:
+	dh_installdeb
+	sed -i 's/@VERSION@/$(DEB_VERSION_UPSTREAM)/' debian/ruxone-c-dkms/DEBIAN/postinst

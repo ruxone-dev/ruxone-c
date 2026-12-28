@@ -1,0 +1,5 @@
+ruxone-c (0.1.0-1) unstable; urgency=medium
+
+  * Draft initial package for the kernel module.
+
+ -- ruxone-c maintainers <ruxone.dev@gmail.com>  Tue, 22 Dec 2026 00:00:00 +0000

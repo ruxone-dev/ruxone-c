@@ -1,0 +1,20 @@
+Source: ruxone-c
+Section: contrib/kernel
+Priority: optional
+Maintainer: ruxone-c maintainers <ruxone.dev@gmail.com>
+Build-Depends: debhelper-compat (= 13), dh-sequence-dkms
+Homepage: https://github.com/ruxone-dev/ruxone-c
+Rules-Requires-Root: no
+Standards-Version: 4.7.3
+
+Package: ruxone-c-dkms
+Architecture: all
+Depends: ${misc:Depends}, curl, libarchive-tools
+Recommends: ruxoned
+Suggests: xone-dongle-firmware
+Conflicts: ruxone-dkms, ruxone-us, xone-dkms, xonedo-dkms, xow
+Description: kernel module for the Xbox Wireless Adapter (DKMS)
+ ruxone-c drives Microsoft's Xbox Wireless receivers and the controllers that
+ connect to them. DKMS builds the module on this machine.
+ .
+ It needs Linux 7.0 or newer, or an up-to-date 6.18.

@@ -1,0 +1,53 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # release.yml checks the commit of a release before it publishes it.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The module is built for the distributions' kernels in build.yml; it is
+  # loaded only in a test VM (docs/architecture.md "Checks").
+  # One job, because GitHub bills each started minute of every job.
+  check:
+    runs-on: ubuntu-latest
+    env:
+      KTAG: v7.2.11
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # For the tags, which scripts/release.py check looks at.
+          fetch-depth: 0
+          persist-credentials: false
+      # scripts/check.sh also compares the firmware digests with
+      # ruxone-tools, which CI cannot check out.
+      - run: for f in scripts/*.sh packaging/*.sh packaging/dkms/*.sh; do bash -n "$f"; done
+      - run: shellcheck -S warning scripts/*.sh packaging/*.sh packaging/dkms/*.sh packaging/debian/*.{config,postinst}
+      - run: scripts/release.py check
+      - run: scripts/lint-md.sh
+      # Also on main, for commits that came without a pull request.
+      - name: Check commit messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/release.py commits "$BASE_SHA..$HEAD_SHA"
+      - name: Fetch checkpatch
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/k/scripts" "$RUNNER_TEMP/k/include"
+          for f in checkpatch.pl spelling.txt const_structs.checkpatch; do
+            curl -fsSL -o "$RUNNER_TEMP/k/scripts/$f" \
+              "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/scripts/$f?h=$KTAG"
+          done
+          # Supply the kernel spelling of USB descriptor fields such as idProduct.
+          curl -fsSL -o "$RUNNER_TEMP/k/include/ch9.h" \
+            "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/include/uapi/linux/usb/ch9.h?h=$KTAG"
+      - name: Run checkpatch
+        run: |
+          # Outside a Git checkout checkpatch reads --root/include for known names.
+          cd "$RUNNER_TEMP/k"
+          perl scripts/checkpatch.pl --strict --no-tree --root=. --show-types -f "$GITHUB_WORKSPACE"/module/*.[ch]

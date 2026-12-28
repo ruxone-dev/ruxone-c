@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Maintainer: ruxone-c maintainers <ruxone.dev@gmail.com>
+pkgname=ruxone-c-dkms
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Kernel module for the Xbox Wireless Adapter (DKMS)'
+url=https://github.com/ruxone-dev/ruxone-c
+arch=('x86_64')
+license=('GPL-2.0-or-later')
+depends=('bash' 'coreutils' 'curl' 'dkms' 'libarchive' 'xone-dongle-firmware')
+optdepends=('linux-headers: build the module for the linux kernel'
+            'ruxoned: settings, pairing and status in the ruxone apps')
+conflicts=('ruxone-c-dkms-git' 'ruxone-dkms' 'ruxone-dkms-git' 'ruxone-us' 'ruxone-us-git'
+           'xone-dkms' 'xone-dkms-git' 'xone-dkms-trigger-rumble-hack'
+           'xonedo-dkms' 'xonedo-dkms-git' 'xow' 'xow-git')
+# Only source files are packaged.
+options=('!debug')
+install=$pkgname.install
+# Point source at the release on GitHub before submitting to AUR.
+source=("ruxone-c-$pkgver.tar.gz")
+sha256sums=('REPLACE_WITH_RELEASE_SHA256')
+
+package() {
+  cd "ruxone-c-$pkgver"
+  make install DESTDIR="$pkgdir" VERSION="$pkgver"
+  install -Dm644 README.md NOTICE.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -e
+. /usr/share/debconf/confmodule
+
+# Nobody answers in an unattended installation: the default is no.
+if [ "$1" = configure ] && ! ls /usr/lib/firmware/xone_dongle_*.bin >/dev/null 2>&1; then
+  db_get ruxone-c-dkms/accept-firmware-terms || RET=false
+  accepted=$RET
+  if [ "$accepted" = true ] && ruxone-c-fetch-firmware --accept-terms >&2; then
+    :
+  else
+    # A failed download must not fail the installation.
+    echo 'The receiver firmware is missing or incomplete. To accept the terms' >&2
+    echo 'https://www.microsoft.com/en-us/legal/terms-of-use and download it, run' >&2
+    echo '  sudo ruxone-c-fetch-firmware --accept-terms' >&2
+  fi
+fi
+db_stop
+
+if [ "$1" = configure ]; then
+  # DKMS names only its log when a build fails, so say why beforehand.
+  /usr/src/ruxone-c-@VERSION@/kernel-check.sh --all >&2 || true
+fi
+
+#DEBHELPER#

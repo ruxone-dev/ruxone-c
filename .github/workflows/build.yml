@@ -1,0 +1,53 @@
+name: Build
+# Builds the module for the kernels the distributions ship, in their own
+# containers. Nothing is loaded. For a release, by hand (Actions > Build > Run
+# workflow), and in a public repository for a pull request that changes what is
+# built; ruxone-tools' ci/run-local.py runs it on your own machine.
+on:
+  # In a public repository minutes are free, so a pull request is built, too.
+  pull_request:
+    paths:
+      - 'module/**'
+      - 'scripts/ci-build.sh'
+      - 'scripts/build.sh'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+  # release.yml builds the commit of a release before it publishes it.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  module:
+    if: github.event_name != 'pull_request' || github.event.repository.visibility == 'public'
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # required: the module must build for at least one kernel. optional: the
+        # job may report that it cannot be built there, with the reason.
+        include:
+          - {image: "library/archlinux:base-devel", mode: required}
+          - {image: "library/fedora:44", mode: required}
+          - {image: "library/fedora:45", mode: required}
+          - {image: "library/debian:testing", mode: required}
+          - {image: "library/ubuntu:26.04", mode: required}
+          - {image: "library/ubuntu:26.10", mode: required}
+          - {image: "opensuse/tumbleweed:latest", mode: required}
+          - {image: "library/debian:13", mode: optional}
+          - {image: "opensuse/leap:16.0", mode: optional}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          IMAGE: docker.io/${{ matrix.image }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          docker run --rm -v "$PWD:/src:ro" \
+            -v "$GITHUB_STEP_SUMMARY:/summary" -e GITHUB_STEP_SUMMARY=/summary \
+            "$IMAGE" /src/scripts/ci-build.sh "$MODE"

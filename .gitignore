@@ -1,0 +1,16 @@
+/firmware/
+/captures/
+*.bin
+*.cab
+*.pcap
+*.pcapng
+*.log
+# kernel build outputs
+*.ko
+*.o
+*.mod
+*.mod.c
+.*.cmd
+Module.symvers
+modules.order
+.tmp_versions/

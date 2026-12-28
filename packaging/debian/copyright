@@ -1,0 +1,7 @@
+Upstream: ruxone-c contributors and upstream authors listed in NOTICE.md.
+
+The project is licensed under the GNU General Public License, version 2 or
+(at your option) any later version. Debian systems provide the license text
+in /usr/share/common-licenses/GPL-2.
+
+See /usr/share/doc/ruxone-c-dkms/NOTICE.md for provenance.
