@@ -2,7 +2,7 @@
 
 ## 0.2.0 (2026-12-29)
 
-Install it, then restart the PC: until then the old driver stays loaded. The fixes were tried with simulated controllers only.
+Install it, then restart the PC: until then the old driver stays loaded. Tried on one Arch Linux PC with the slim receiver, a Series S and an Xbox One. What is marked hardware-unverified was tried with simulated devices only.
 
 ### Features
 
@@ -16,7 +16,7 @@ Install it, then restart the PC: until then the old driver stays loaded. The fix
 - Give a headset's place to another one if its link is not encrypted within 30 seconds (hardware-unverified) [6bc5428]
 - Repeat a failed command that encrypts a controller's link (hardware-unverified) [0d72011]
 - Try again to make a headset's sound card if that failed (hardware-unverified) [e6e4273]
-- Let go of held buttons when a controller is switched off (hardware-unverified) [c21081a]
+- Let go of held buttons when a controller is switched off [c21081a]
 - Do not lose a leaving controller among many requests to connect (hardware-unverified) [86c97af]
 - Say in the receiver's status when the kernel's cryptography failed its test (hardware-unverified) [64c9f6d]
 - Limit how many log messages the radio can cause (hardware-unverified) [765513b]

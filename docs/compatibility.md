@@ -54,7 +54,18 @@ The desktop told of each unplugged receiver once and of nothing else, and the dr
 
 2026-12-28, a short second run on the same PC with the Series S, from the packages of ruxone-c ba24ac8, `ruxoned` (ruxone-us e1e91e8) and the apps (ruxone-apps 4c0f543), again in place of `ruxone-us`: button A, two minutes of use, the receiver unplugged and plugged in again. Ready after 3.1 s, and the controller connected by itself. One notification, the right one. The driver logged only two messages about the receiver being pulled out.
 
-Not part of these runs: an Xbox One, a restart of the PC, removing the packages, and the restart of a receiver that stopped answering.
+2026-12-29, the packages of ruxone-c 0.2.0 before their release, with `ruxoned` 0.2.2 and the apps 0.1.1, on the same PC with the Series S and the Xbox One, one after the other:
+
+| Part | Result |
+| --- | --- |
+| Switched off by the driver and on again, ten times with each controller | 20 of 20 connected and authenticated with one press of the Xbox button |
+| Button A held while the driver switched the controller off | Released after 0.1 s with each |
+| Rumble and Guide light | Worked on each |
+| The receiver unplugged and plugged in again, with the Series S | The receiver was ready, and the controller worked again |
+
+The kernel logged no warning of the driver, also none about a deprecated workqueue. Not part of this run: pairing, a headset, a sleep, and the faults that the other changes of 0.2.0 are for, such as lost messages.
+
+Not part of any of these runs: a restart of the PC, removing the packages, and the restart of a receiver that stopped answering.
 
 ## On a laptop with the Arch and Ubuntu packages
 
