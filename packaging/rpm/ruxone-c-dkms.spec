@@ -90,6 +90,9 @@ if mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
 fi
 if [ "$installed" = yes ]; then
   echo 'ruxone-c: restart the computer to use this version.'
+else
+  echo 'ruxone-c: WARNING: no installed kernel has the driver now, not in an older version'
+  echo '  either. After a restart the receiver does not work until it can be built.'
 fi
 
 %files
