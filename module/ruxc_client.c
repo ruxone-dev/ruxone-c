@@ -42,6 +42,7 @@
 #define TICK			HZ
 #define RUXC_PLUGS_LOGGED	16	/* per client */
 #define POWER_OFF_MAX_MS	5000	/* a shutdown waits this long (xone) */
+#define RUXC_ENCRYPT_TRIES	5	/* one a second */
 #define RESET_RETRY_MS		5000	/* the USB core may drop a reset */
 #define POWER_OFF_LOOK_MS	250ULL	/* to notice an unplug meanwhile */
 #define IDLE_LOOK_MS		5000ULL	/* for what does not tell, as often as the load is read */
@@ -972,17 +973,50 @@ void ruxc_channel_kick(struct ruxc_dev *xd)
 }
 
 /*
- * The client asks for encryption (after its link key): answer with the
- * enable-encryption client command; frames to it are sent protected
- * from then on.
+ * Have the controller encrypt its link: frames to it are sent protected from
+ * then on. The tick repeats a command that failed, as the controller may not
+ * ask again.
  */
-static void ruxc_encrypt(struct ruxc_dev *xd, int wcid)
+static void ruxc_encrypt_now(struct ruxc_dev *xd, struct ruxc_client *c)
 {
 	static const u8 data[2];
-	struct ruxc_client *c = &xd->s.clients[wcid - 1];
 	u8 buf[64];
 	bool first;
 	int n, err;
+
+	n = ruxc_client_command(xd->radio.addr, c->wcid, c->addr,
+				RUXC_CLIENT_ENCRYPT, data, sizeof(data), buf,
+				sizeof(buf));
+	err = n < 0 ? n : ruxc_send_client(c, buf, n);
+	c->encrypt_again = err && ++c->encrypt_tries < RUXC_ENCRYPT_TRIES;
+	if (err) {
+		dev_err_ratelimited(ruxc_dev_of(xd), "client %d: encryption request: enable failed (%d)%s\n",
+				    c->wcid, err,
+				    c->encrypt_again ? ", trying again" : "");
+		if (c->encrypt_again)
+			queue_delayed_work(system_long_wq, &xd->s.tick, TICK);
+		return;
+	}
+	first = !c->protected_tx;
+	if (first)
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: encryption request: encryption enabled\n",
+				     c->wcid);
+	c->protected_tx = true;
+	if (c->gip)
+		ruxc_gip_protected(c->gip);
+	if (first && c->sim)
+		ruxc_gip_sim_traffic(c->sim, 3);
+	ruxc_light_kick(xd);
+	ruxc_sound_kick(xd);
+}
+
+/*
+ * The client asks for encryption (after its link key): answer with the
+ * enable-encryption client command.
+ */
+static void ruxc_encrypt(struct ruxc_dev *xd, int wcid)
+{
+	struct ruxc_client *c = &xd->s.clients[wcid - 1];
 
 	xd->s.encrypt_requests++;
 	if (!c->used || c->remove_pending) {
@@ -996,26 +1030,8 @@ static void ruxc_encrypt(struct ruxc_dev *xd, int wcid)
 				     wcid);
 		return;
 	}
-	n = ruxc_client_command(xd->radio.addr, wcid, c->addr,
-				RUXC_CLIENT_ENCRYPT, data, sizeof(data), buf,
-				sizeof(buf));
-	err = n < 0 ? n : ruxc_send_client(c, buf, n);
-	if (err) {
-		dev_err_ratelimited(ruxc_dev_of(xd), "client %d: encryption request: enable failed (%d)\n",
-				    wcid, err);
-		return;
-	}
-	first = !c->protected_tx;
-	if (first)
-		dev_info(ruxc_dev_of(xd), "client %d: encryption request: encryption enabled\n",
-			 wcid);
-	c->protected_tx = true;
-	if (c->gip)
-		ruxc_gip_protected(c->gip);
-	if (first && c->sim)
-		ruxc_gip_sim_traffic(c->sim, 3);
-	ruxc_light_kick(xd);
-	ruxc_sound_kick(xd);
+	c->encrypt_tries = 0;
+	ruxc_encrypt_now(xd, c);
 }
 
 /* A data frame: counted per client, its GIP bytes to the GIP layer. */
@@ -1384,7 +1400,7 @@ static void ruxc_events_work(struct work_struct *work)
 
 /*
  * Every second while needed, and at a write to the "pairing" file: end the
- * pairing window at its deadline, then retry failed removals.
+ * pairing window at its deadline, then retry failed removals and encryptions.
  */
 static void ruxc_tick_work(struct work_struct *work)
 {
@@ -1432,6 +1448,14 @@ static void ruxc_tick_work(struct work_struct *work)
 	}
 	for (; i < RUXC_MAX_CLIENTS; i++)
 		again |= s->clients[i].remove_pending;
+	for (i = 0; i < RUXC_MAX_CLIENTS; i++) {
+		struct ruxc_client *c = &s->clients[i];
+
+		if (!c->encrypt_again || c->remove_pending || c->off)
+			continue;
+		ruxc_encrypt_now(xd, c);
+		again |= c->encrypt_again;
+	}
 	again |= s->pairing || s->led_pending;
 	mutex_unlock(&s->lock);
 	ruxc_channel_kick(xd);

@@ -96,6 +96,8 @@ struct ruxc_client {
 	struct ruxc_light *light;	/* Guide light (ruxc_light.c) */
 	bool keyed;		/* link key installed in the receiver */
 	bool protected_tx;	/* encryption enabled: frames sent protected */
+	bool encrypt_again;	/* enabling it failed; the tick retries */
+	u8 encrypt_tries;
 	bool detached;		/* GIP state and devices dropped */
 	bool off;		/* told to switch off: its frames are ignored */
 	struct ruxc_off_timer off_timer;	/* while off */
