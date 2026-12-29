@@ -30,7 +30,7 @@ It is tested with one receiver model and two controllers. [Which driver to use](
 | Xbox One and Series S together | Seen on hardware in a VM: separate input and rumble, one leaving and coming back, module reload and receiver replug while both rumble |
 | Sleep, and waking the PC with the Series S or the Xbox One | Tried on one laptop, and with the Series S on one PC |
 | Installing from source, with both controllers, and removing it | Tried on the same laptop, with Fedora 45 |
-| Installing the packages, with both controllers, and removing them | Tried on the same laptop, with Arch and Xubuntu 26.10. The Arch packages were also installed on one PC, with the Series S |
+| Installing the packages, with both controllers, and removing them | Tried on the same laptop, with Arch and Xubuntu 26.10. The Arch packages were also installed on one PC |
 | Pairing an Xbox One or a controller that was never paired to the receiver | **Hardware-unverified** |
 | Several receivers, receivers `045e:02e6`, `02f9`, `091e` | **Hardware-unverified** |
 | Sound and microphone of a wired headset on the 3.5 mm jack of either controller | Heard on hardware with one headset, in a VM and, with the Series S, on one PC |
