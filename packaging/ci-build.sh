@@ -8,6 +8,7 @@
 #   packaging/ci-build.sh sources OUT    source archive of HEAD
 #   packaging/ci-build.sh arch IN OUT    Arch release recipe, from that archive
 #   packaging/ci-build.sh deb IN OUT     Debian and Ubuntu, from that archive
+#   packaging/ci-build.sh rpm IN OUT     Fedora, from that archive
 #
 # IN and OUT are absolute paths.
 set -euo pipefail
@@ -41,6 +42,7 @@ check_package() {
     mkdir "$work/unpacked"
     case $1 in
         *.deb) dpkg-deb -x "$1" "$work/unpacked" ;;
+        *.rpm) (cd "$work/unpacked" && rpm2cpio "$1" | cpio -idm --quiet) ;;
         *) bsdtar -xf "$1" -C "$work/unpacked" ;;
     esac
     [[ -f $work/unpacked/usr/src/$name/dkms.conf ]] || { echo "FAIL: $1 has no /usr/src/$name/dkms.conf" >&2; exit 1; }
@@ -81,9 +83,22 @@ deb() {
     check_package "$2" "$work"/*.deb
 }
 
+rpm() {
+    local top=$work/rpmbuild spec=$root/packaging/rpm/$driver-dkms.spec
+    # Leave a mirror that is far too slow, instead of waiting for the time limit.
+    dnf -y --setopt=minrate=500k --setopt=timeout=15 install cpio make rpm-build
+    mkdir -p "$top/SOURCES"
+    cp "$1/$name.tar.gz" "$top/SOURCES/"
+    rpmbuild -ba --define "_topdir $top" "$spec"
+    check_package "$2" "$top"/RPMS/noarch/*.rpm
+    # COPR builds from this one. It holds the archive and the recipe.
+    install -m 0644 "$top"/SRPMS/*.src.rpm "$2/"
+}
+
 case ${1-} in
     sources) (($# == 2)) || usage; sources "$2" ;;
     arch) (($# == 3)) || usage; arch "$2" "$3" ;;
     deb) (($# == 3)) || usage; deb "$2" "$3" ;;
+    rpm) (($# == 3)) || usage; rpm "$2" "$3" ;;
     *) usage ;;
 esac
