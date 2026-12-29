@@ -352,12 +352,13 @@ bool ruxc_gip_rx_again(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack,
 		       u64 *wait_ms)
 {
 	unsigned long due = rx->said + msecs_to_jiffies(RUXC_GIP_CHUNK_MS);
+	unsigned long now = jiffies;
 
 	*wait_ms = 0;
 	if (!rx->active || rx->repeats >= RUXC_GIP_CHUNK_REPEATS)
 		return false;
-	if (time_before(jiffies, due)) {
-		*wait_ms = max(jiffies_to_msecs(due - jiffies), 1);
+	if (time_before(now, due)) {
+		*wait_ms = max(jiffies_to_msecs(due - now), 1);
 		return false;
 	}
 	if (++rx->repeats < RUXC_GIP_CHUNK_REPEATS)
@@ -1425,6 +1426,7 @@ static void ruxc_gip_keepalive(struct ruxc_gip_client *c)
  */
 u64 ruxc_gip_auth_step(struct ruxc_gip_client *c)
 {
+	unsigned long now = jiffies;
 	unsigned long due;
 
 	if (!c->auth_late && (ruxc_gip_connected(c) || c->auth_given_up))
@@ -1432,8 +1434,8 @@ u64 ruxc_gip_auth_step(struct ruxc_gip_client *c)
 	if (c->stage < RUXC_GIP_POWERED)
 		return RUXC_GIP_AUTH_WAIT_MS;
 	due = c->auth_moved + msecs_to_jiffies(RUXC_GIP_AUTH_WAIT_MS);
-	if (time_before(jiffies, due))
-		return max(jiffies_to_msecs(due - jiffies), 1);
+	if (time_before(now, due))
+		return max(jiffies_to_msecs(due - now), 1);
 	if (c->auth_late) {
 		/* Too late now: whoever answers this is not the controller. */
 		ruxc_auth_wipe(&c->auth);

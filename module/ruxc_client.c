@@ -1070,8 +1070,13 @@ static void ruxc_data(struct ruxc_dev *xd, const struct ruxc_rx_event *ev,
 	}
 	/* Told to switch off: the handshake would tell it to stay on. */
 	if (c->gip && ev->data_len && !c->off) {
+		bool given_up = c->gip->auth_given_up;
+
 		ruxc_gip_receive(c->gip, body, ev->data_len, ev->protected);
 		ruxc_client_show(c);
+		/* It announced itself again: watch its authentication again. */
+		if (given_up && !c->gip->auth_given_up)
+			ruxc_idle_kick(xd);
 		if (c->gip->headset_due)
 			ruxc_sound_kick(xd);
 		/* Does nothing if it is queued already. */
@@ -1091,6 +1096,12 @@ static void ruxc_chunks_work(struct work_struct *work)
 	int i;
 
 	mutex_lock(&s->lock);
+	/* The next chunk may be waiting already. */
+	if (READ_ONCE(s->ev_count)) {
+		mutex_unlock(&s->lock);
+		queue_delayed_work(system_long_wq, &s->chunks, 1);
+		return;
+	}
 	for (i = 0; i < RUXC_MAX_CLIENTS && !ruxc_gone(xd); i++) {
 		struct ruxc_client *c = &s->clients[i];
 
