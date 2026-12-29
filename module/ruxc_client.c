@@ -1490,12 +1490,13 @@ void ruxc_disconnect_kick(struct ruxc_dev *xd)
 
 /*
  * From now on client @c is being switched off. Its frames are ignored then, so
- * no key of its Chatpad may stay down, and there is no sound any more. The
- * controls of the controller itself keep their last state until it is removed.
+ * no button and no key of its Chatpad may stay down, and there is no sound any
+ * more.
  */
 static void ruxc_off_begin(struct ruxc_dev *xd, struct ruxc_client *c)
 {
 	c->off = true;
+	ruxc_pad_release(c);
 	ruxc_chatpad_stop(c);
 	ruxc_sound_remove(c);
 	/* Its leaving says nothing about the channel. */

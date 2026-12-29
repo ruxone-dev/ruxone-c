@@ -325,6 +325,7 @@ void ruxc_test_sound(struct ruxc_dev *xd, u8 wcid, const u8 *addr,
 /* ruxc_input.c */
 void ruxc_pad_add(struct ruxc_dev *xd, struct ruxc_client *c,
 		  const struct ruxc_controls *k);
+void ruxc_pad_release(struct ruxc_client *c);
 void ruxc_pad_input(struct ruxc_client *c, u8 cmd, const u8 *data,
 		    size_t len);
 bool ruxc_pad_used(struct ruxc_client *c);

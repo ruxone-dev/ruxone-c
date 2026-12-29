@@ -231,6 +231,20 @@ void ruxc_pad_input(struct ruxc_client *c, u8 cmd, const u8 *data,
 }
 
 /**
+ * ruxc_pad_release() - let go of every control of a client's input device
+ * @c: client that is being switched off, under the session lock
+ */
+void ruxc_pad_release(struct ruxc_client *c)
+{
+	struct ruxc_pad *pad = c->pad;
+
+	if (!pad)
+		return;
+	ruxc_gip_release(&pad->data, pad->input);
+	input_sync(pad->input);
+}
+
+/**
  * ruxc_pad_remove() - unregister a client's input device
  * @xd: device
  * @c: client, under the session lock (or after ruxc_session_stop())

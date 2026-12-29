@@ -61,6 +61,7 @@ extern const struct ruxc_gip_driver ruxc_driver_gamepad;
 
 const struct ruxc_gip_driver *ruxc_gip_find_driver(enum ruxc_gp_class class);
 enum ruxc_gp_class ruxc_gip_class_of_type(const u8 *type, size_t len);
+void ruxc_gip_release(struct ruxc_gip_input *d, struct input_dev *input);
 int ruxc_gip_guide_button(struct ruxc_gip_client *a, struct input_dev *input,
 			  const u8 *bytes, int num_bytes);
 
