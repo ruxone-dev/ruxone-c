@@ -77,8 +77,9 @@ static u32 ruxc_idle_led(struct ruxc_dev *xd)
  *
  * Counts data and malformed frames; queues events for the event work
  * while the session accepts them. Data frames leave part of the queue
- * free, so that input never pushes out an event that nobody repeats (a
- * lost client). The works run on system_long_wq: receiver commands can
+ * free, and requests to pair or associate, which anybody can send, a smaller
+ * one, so that neither pushes out an event that nobody repeats (a lost
+ * client). The works run on system_long_wq: receiver commands can
  * take seconds. Runs in completion context.
  */
 void ruxc_rx_message(struct ruxc_dev *xd, const u8 *msg, size_t len)
@@ -110,7 +111,11 @@ void ruxc_rx_message(struct ruxc_dev *xd, const u8 *msg, size_t len)
 			room = RUXC_EVENT_SOUND_MAX;
 		}
 		break;
+	case RUXC_RX_PAIR:
+		room = RUXC_EVENT_JOIN_MAX;
+		break;
 	case RUXC_RX_ASSOC:
+		room = RUXC_EVENT_JOIN_MAX;
 		/*
 		 * Receive is promiscuous while pairing: keep only requests
 		 * addressed to this receiver (RA or BSSID).
@@ -1221,6 +1226,8 @@ static void ruxc_associate(struct ruxc_dev *xd, const u8 *addr)
 	wcid = ruxc_find(xd, addr);
 	if (wcid) {
 		s->repeats++;
+		/* The receiver may still report the loss of the old link. */
+		ruxc_give_up(xd, wcid);
 		/* Its devices go now, even if the removal has to be retried. */
 		ruxc_gip_detach(xd, &s->clients[wcid - 1]);
 		if (s->clients[wcid - 1].remove_pending ||
@@ -1955,6 +1962,13 @@ void ruxc_test_sound(struct ruxc_dev *xd, u8 wcid, const u8 *addr,
 	ruxc_test_frame(xd, 0x4088, wcid, addr, gip, len);
 }
 
+/* The slot a synthetic pad got: not the first one if that rests. */
+static u8 ruxc_test_wcid(struct ruxc_dev *xd, const u8 *addr)
+{
+	guard(mutex)(&xd->s.lock);
+	return ruxc_find(xd, addr);
+}
+
 static void ruxc_test_work(struct work_struct *work)
 {
 	struct ruxc_session *s = container_of(to_delayed_work(work),
@@ -1980,20 +1994,22 @@ static void ruxc_test_work(struct work_struct *work)
 				sizeof(test_assoc));
 		break;
 	case 4:
-		ruxc_test_frame(xd, 0x0088, 2, test_pad_b, gip, sizeof(gip));
+		ruxc_test_frame(xd, 0x0088, ruxc_test_wcid(xd, test_pad_b),
+				test_pad_b, gip, sizeof(gip));
 		/* For another network: counted, not answered. */
 		ruxc_test_frame_to(xd, test_pad_b, 0x0000, 0xff, test_pad_a,
 				   test_assoc, sizeof(test_assoc));
 		break;
 	case 5:
-		ruxc_test_frame(xd, 0x0070, 2, test_pad_b, test_encrypt,
-				sizeof(test_encrypt));
+		ruxc_test_frame(xd, 0x0070, ruxc_test_wcid(xd, test_pad_b),
+				test_pad_b, test_encrypt, sizeof(test_encrypt));
 		break;
 	case 6:
-		ruxc_test_frame(xd, 0x00a0, 1, test_pad_a, NULL, 0);
+		ruxc_test_frame(xd, 0x00a0, ruxc_test_wcid(xd, test_pad_a),
+				test_pad_a, NULL, 0);
 		break;
 	case 7:
-		wcid = 2;
+		wcid = ruxc_test_wcid(xd, test_pad_b);
 		ruxc_test_event(xd, 0x0e, &wcid, 1);	/* client lost */
 		break;
 	case 8:

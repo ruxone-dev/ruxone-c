@@ -30,6 +30,7 @@
  */
 #define RUXC_EVENT_QUEUE		128
 #define RUXC_EVENT_DATA_MAX	112	/* data frames leave the rest free */
+#define RUXC_EVENT_JOIN_MAX	120	/* requests to pair or associate, too */
 #define RUXC_EVENT_SOUND_MAX	16	/* frames with nothing but samples */
 
 /* test_gip: longest frame body, a packet from a headset's microphone. */
