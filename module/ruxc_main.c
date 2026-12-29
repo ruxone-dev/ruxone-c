@@ -47,6 +47,7 @@
 #define RESET_AGAIN		(600 * HZ)	/* between two resets of a port */
 
 /* Shown to the user. */
+#define RUXC_NO_CRYPTO "the kernel's cryptography failed its test, so no controller can be used"
 #define RUXC_NO_BEACONS "the radio seems to send no beacons; if no controller connects, unplug the receiver and plug it in again"
 
 #define RUXC_EP_IN_WLAN		0x84
@@ -1522,6 +1523,8 @@ static void ruxc_ready(struct ruxc_dev *xd,
 		/* A controller that is there already found the receiver. */
 		if (xd->silent && !s->associations)
 			status->detail = RUXC_NO_BEACONS;
+		if (!s->crypto_ok)
+			status->detail = RUXC_NO_CRYPTO;
 		ruxc_receiver_update(xd->rx, status);
 	}
 

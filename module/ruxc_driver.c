@@ -268,6 +268,27 @@ enum ruxc_gp_class ruxc_gip_class_of_type(const u8 *type, size_t len)
 }
 
 /**
+ * ruxc_gip_release() - let go of every control
+ * @d: state of @input
+ * @input: an input device whose controller reports nothing any more
+ *
+ * Zero is the rest position on every axis. The profile of an Elite is no
+ * control and stays. The caller does input_sync().
+ */
+void ruxc_gip_release(struct ruxc_gip_input *d, struct input_dev *input)
+{
+	s32 profile = d->st.abs[RUXC_GP_AXIS_PROFILE];
+
+	memset(&d->st, 0, sizeof(d->st));
+	if (d->controls.class) {
+		controls_show(d, input);
+		return;
+	}
+	d->st.abs[RUXC_GP_AXIS_PROFILE] = profile;
+	gamepad_show(d, input);
+}
+
+/**
  * ruxc_gip_guide_button() - a virtual key (0x07), the same for every device
  * @a: client; its driver_data is that of @input
  * @input: its input device

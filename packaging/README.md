@@ -1,6 +1,6 @@
 # Packaging
 
-ruxone-c is packaged as source that DKMS builds on the user's machine. The recipes here are drafts: nothing is in a distribution's repository or the AUR yet. Each GitHub release has the Arch and the Debian package. `dkms/dkms.conf` holds the version. `scripts/release.py` sets it there, in the recipes and in the module ([Making a release](../docs/releases.md)).
+ruxone-c is packaged as source that DKMS builds on the user's machine. The recipes here are drafts: nothing is in a distribution's repository or the AUR yet. Each GitHub release has the Arch and the Debian package, and those after 0.1.0 the Fedora package. `dkms/dkms.conf` holds the version. `scripts/release.py` sets it there, in the recipes and in the module ([Making a release](../docs/releases.md)).
 
 ## Layout
 
@@ -44,7 +44,15 @@ Before publishing in the AUR: set `url` and the public source, refresh the check
 
 ## Fedora (COPR)
 
-Not written yet. Fedora 44 and 45 can build ruxone-c, so a `noarch` package that runs `make install` in `%install` is enough. DKMS is in Fedora's own repository. In `%post` run `dkms add`, `dkms build` and `dkms install` for the version, then `kernel-check.sh --all`; in `%preun` run `dkms remove ruxone-c/%{version} --all --rpm_safe_upgrade || :`, also on an update, or DKMS keeps the old version without its source. Use `Recommends: ruxoned` and `Recommends: ruxone-firmware`. Fedora's own `akmods` is the other way to rebuild a module; it was not tried.
+`rpm/ruxone-c-dkms.spec` builds the `noarch` package `ruxone-c-dkms`, the same for Fedora 44 and 45, and a source package (`.src.rpm`) that COPR builds from. `packaging/ci-build.sh rpm` builds both. It is not in COPR yet; the project there is [`vectorwpl/ruxone`](https://copr.fedorainfracloud.org/coprs/vectorwpl/ruxone/).
+
+- **Building the module:** after the installation the package lets DKMS build the module for every installed kernel that fits, and gives the reason for each other one. This happens in `%posttrans`, because the kernel headers can be installed after the package. Fedora's `dkms` brings the headers, which can bring a newer kernel with them. For a new kernel DKMS builds the module by itself.
+- **Updates and removal:** `%preun` removes the version from DKMS while its source is still there, also in an update.
+- **Firmware:** the package neither contains nor downloads it, and prints the command.
+- **xone:** packages of xone in COPR are called `akmod-xone` or `kmod-xone`. Both provide `xone-kmod`, which this package conflicts with.
+- **Secure Boot:** the package prints the command that enrolls the certificate of DKMS. This was not tried.
+
+On 2026-12-29 the package was installed, updated to another version, updated together with the whole system from Fedora's first kernel, and removed, in clean containers of Fedora 44 and 45. The source package was built without network in both. Not tried: COPR itself, a real computer. Fedora's own `akmods` is the other way to rebuild a module; it was not tried.
 
 ## openSUSE (OBS)
 

@@ -11,9 +11,8 @@
  * message "complete" and the link key. Unlike xone, received packets are
  * not limited to the 58-byte send fragment (controllers send 122-byte
  * chunks), a frame is read for at most five packets, and a stalled or
- * failed exchange is restarted at the controller's keep-alive or, for a
- * gamepad or headset, after 3 s without one, at most three times per
- * controller session. See NOTICE.md.
+ * failed exchange is restarted at the controller's keep-alive or after 3 s
+ * without one, at most three times per controller session. See NOTICE.md.
  */
 #include <linux/device.h>
 #include <linux/errno.h>
@@ -213,16 +212,34 @@ void ruxc_gip_rx_clear(struct ruxc_gip_rx *rx)
 	rx->active = false;
 	rx->len = 0;
 	rx->received = 0;
+	rx->asked = false;
+	rx->repeats = 0;
 }
 
-static void ruxc_gip_rx_ack(const struct ruxc_gip_rx *rx,
-			    struct ruxc_gip_ack *ack)
+/* Tell the device how far it got; it goes on from there. */
+static int ruxc_gip_rx_ack(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack)
 {
 	ack->cmd = rx->cmd;
 	ack->client = rx->client;
 	ack->seq = rx->seq;
 	ack->length = rx->received;
 	ack->remaining = rx->len - rx->received;
+	rx->said = jiffies;
+	return RUXC_GIP_RX_ACK;
+}
+
+/*
+ * A chunk is missing before this one. The device sends everything after the
+ * acknowledged part again (xone), so this one is not kept. Those that were on
+ * their way already bring no further acknowledgment, or it would start over
+ * for each; ruxc_gip_rx_again() repeats a lost one.
+ */
+static int ruxc_gip_rx_gap(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack)
+{
+	if (rx->asked)
+		return RUXC_GIP_RX_PENDING;
+	rx->asked = true;
+	return ruxc_gip_rx_ack(rx, ack);
 }
 
 static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
@@ -242,10 +259,9 @@ static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
 			/* Our acknowledgment of the first chunk was lost. */
 			if (h->offset == rx->len && h->cmd == rx->cmd &&
 			    h->seq == rx->seq && opt == rx->opt &&
-			    ruxc_gip_rx_same(rx, 0, p, h->len)) {
-				ruxc_gip_rx_ack(rx, ack);
-				return RUXC_GIP_RX_ACK;
-			}
+			    ruxc_gip_rx_same(rx, 0, p, h->len))
+				return rx->asked ? RUXC_GIP_RX_PENDING :
+						   ruxc_gip_rx_ack(rx, ack);
 			/* Any other: it replaces the unfinished one, as in xone. */
 		}
 		ruxc_gip_rx_clear(rx);
@@ -265,28 +281,33 @@ static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
 		pos = h->offset;
 	}
 
-	/* A chunk we already have: acknowledge again. */
-	if (ruxc_gip_rx_same(rx, pos, p, h->len)) {
-		ruxc_gip_rx_ack(rx, ack);
-		return RUXC_GIP_RX_ACK;
-	}
-	if (pos != rx->received)
-		return -ERANGE;
-	if (pos + h->len > rx->len)
-		return -EMSGSIZE;
 	if (!h->len) {
-		if (start || rx->received != rx->len)
+		if (start)
 			return -EMSGSIZE;
+		/* Not by its offset: some devices send a wrong one (xone). */
+		if (rx->received != rx->len)
+			return ruxc_gip_rx_gap(rx, ack);
 		rx->active = false;
 		return RUXC_GIP_RX_COMPLETE;
 	}
+	if (pos + h->len > rx->len)
+		return -EMSGSIZE;
+	/* A chunk we already have: acknowledge again. */
+	if (ruxc_gip_rx_same(rx, pos, p, h->len))
+		return rx->asked ? RUXC_GIP_RX_PENDING :
+				   ruxc_gip_rx_ack(rx, ack);
+	if (pos > rx->received)
+		return ruxc_gip_rx_gap(rx, ack);
+	if (pos < rx->received)
+		return -ERANGE;
 	if (rx->buf)
 		memcpy(rx->buf + pos, p, h->len);
 	rx->received += h->len;
-	if ((h->opt & RUXC_GIP_OPT_ACK) || rx->received == rx->len) {
-		ruxc_gip_rx_ack(rx, ack);
-		return RUXC_GIP_RX_ACK;
-	}
+	rx->asked = false;
+	rx->repeats = 0;
+	rx->said = jiffies;
+	if ((h->opt & RUXC_GIP_OPT_ACK) || rx->received == rx->len)
+		return ruxc_gip_rx_ack(rx, ack);
 	return RUXC_GIP_RX_PENDING;
 }
 
@@ -299,7 +320,8 @@ static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
  *
  * Any error drops the transfer: -EINVAL (not a chunk for this client),
  * -ENODATA (no start), -EEXIST (conflicts with the running transfer),
- * -ERANGE (out of order), -EMSGSIZE (bad length).
+ * -ERANGE (other bytes for a part that is there), -EMSGSIZE (bad length). A
+ * missing chunk is none: what came before it is acknowledged again.
  *
  * Return: RUXC_GIP_RX_PENDING, _ACK, _COMPLETE or a negative errno.
  */
@@ -311,6 +333,38 @@ int ruxc_gip_rx_accept(struct ruxc_gip_rx *rx, const struct ruxc_gip_hdr *h,
 	if (ret < 0)
 		ruxc_gip_rx_clear(rx);
 	return ret;
+}
+
+/**
+ * ruxc_gip_rx_again() - whether a transfer stands still
+ * @rx: reassembly state
+ * @ack: filled if it returns true
+ * @wait_ms: when to ask again, or 0: not before the next chunk
+ *
+ * A device waits for the acknowledgment of a chunk before it goes on, some
+ * after every one, and all of them before the empty chunk that ends a
+ * transfer. If the chunk or the acknowledgment was lost, it waits forever
+ * (xone).
+ *
+ * Return: true if @ack has to be sent (again).
+ */
+bool ruxc_gip_rx_again(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack,
+		       u64 *wait_ms)
+{
+	unsigned long due = rx->said + msecs_to_jiffies(RUXC_GIP_CHUNK_MS);
+	unsigned long now = jiffies;
+
+	*wait_ms = 0;
+	if (!rx->active || rx->repeats >= RUXC_GIP_CHUNK_REPEATS)
+		return false;
+	if (time_before(now, due)) {
+		*wait_ms = max(jiffies_to_msecs(due - now), 1);
+		return false;
+	}
+	if (++rx->repeats < RUXC_GIP_CHUNK_REPEATS)
+		*wait_ms = RUXC_GIP_CHUNK_MS;
+	ruxc_gip_rx_ack(rx, ack);
+	return true;
 }
 
 /* ---- sending a chunked transfer ---- */
@@ -776,8 +830,8 @@ static void ruxc_gip_auth_fail(struct ruxc_gip_client *c, int err,
 	/* One that is used without stays in use. */
 	if (c->stage != RUXC_GIP_KEYLESS)
 		c->stage = RUXC_GIP_AUTH_FAILED;
-	dev_info(c->link.dev, "client %d: authentication failed: %s (%d)\n",
-		 c->link.id, what, err);
+	dev_info_ratelimited(c->link.dev, "client %d: authentication failed: %s (%d)\n",
+			     c->link.id, what, err);
 }
 
 /* Chunks of the host AUTH message until one waits for an ACK. */
@@ -842,8 +896,8 @@ static void ruxc_gip_stop_motors(struct ruxc_gip_client *c)
 	int err = ruxc_gip_send_rumble(c, &off);
 
 	if (err)
-		dev_info(c->link.dev, "client %d: motors not stopped (%d)\n",
-			 c->link.id, err);
+		dev_info_ratelimited(c->link.dev, "client %d: motors not stopped (%d)\n",
+				     c->link.id, err);
 }
 
 /* The device is a headset itself. */
@@ -870,9 +924,9 @@ static void ruxc_gip_use_keyless(struct ruxc_gip_client *c)
 	c->serial = RUXC_GIP_SERIAL_NONE;
 	c->headset_due = true;
 	/* A headset may still become an ordinary one: see its start. */
-	dev_info(c->link.dev, "client %d: authentication given up after %d attempts%s\n",
-		 c->link.id, c->auth_attempts, c->gamepad ?
-		 "; the gamepad works without, its link is not encrypted" : "");
+	dev_info_ratelimited(c->link.dev, "client %d: authentication given up after %d attempts%s\n",
+			     c->link.id, c->auth_attempts, c->gamepad ?
+			     "; the gamepad works without, its link is not encrypted" : "");
 	ruxc_gip_ready(c);
 	if (c->gamepad)
 		ruxc_gip_stop_motors(c);
@@ -892,8 +946,8 @@ static void ruxc_gip_begin_auth(struct ruxc_gip_client *c)
 		}
 		c->stage = RUXC_GIP_AUTH_FAILED;
 		if (!c->auth_given_up)
-			dev_info(c->link.dev, "client %d: authentication given up after %d attempts\n",
-				 c->link.id, c->auth_attempts);
+			dev_info_ratelimited(c->link.dev, "client %d: authentication given up after %d attempts\n",
+					     c->link.id, c->auth_attempts);
 		c->auth_given_up = true;
 		return;
 	}
@@ -904,8 +958,8 @@ static void ruxc_gip_begin_auth(struct ruxc_gip_client *c)
 	c->auth_progress_valid = false;
 	c->auth_moved = jiffies;
 	c->stage = RUXC_GIP_AUTHENTICATING;
-	dev_info(c->link.dev, "client %d: authentication attempt %d\n",
-		 c->link.id, c->auth_attempts);
+	dev_info_ratelimited(c->link.dev, "client %d: authentication attempt %d\n",
+			     c->link.id, c->auth_attempts);
 	ruxc_auth_start(&c->auth, &m);
 	err = ruxc_gip_send_auth(c, &m);
 	memzero_explicit(&m, sizeof(m));
@@ -950,8 +1004,8 @@ static void ruxc_gip_auth_message(struct ruxc_gip_client *c, const u8 *data,
 	late = c->stage == RUXC_GIP_KEYLESS;
 	c->auth_late = false;
 	c->stage = RUXC_GIP_AUTHENTICATED;
-	dev_info(c->link.dev, "client %d: authenticated %u ms after the announce, link key installed\n",
-		 c->link.id, jiffies_to_msecs(jiffies - c->t_announce));
+	dev_info_ratelimited(c->link.dev, "client %d: authenticated %u ms after the announce, link key installed\n",
+			     c->link.id, jiffies_to_msecs(jiffies - c->t_announce));
 	if (late)
 		/* In use already; it can give its serial number now. */
 		c->serial = RUXC_GIP_SERIAL_WAIT;
@@ -999,8 +1053,8 @@ int ruxc_gip_skip_security(struct ruxc_gip_client *c)
 	c->stage = RUXC_GIP_KEYLESS;
 	/* Asked for only on an encrypted link. */
 	c->serial = RUXC_GIP_SERIAL_NONE;
-	dev_info(c->link.dev, "client %d: ready without authentication\n",
-		 c->link.id);
+	dev_info_ratelimited(c->link.dev, "client %d: ready without authentication\n",
+			     c->link.id);
 	ruxc_gip_ready(c);
 	return 0;
 }
@@ -1026,8 +1080,8 @@ static void ruxc_gip_setup(struct ruxc_gip_client *c)
 		err = ruxc_gip_send_cmd(c, RUXC_GIP_LED, led, sizeof(led));
 	if (err) {
 		if (!c->setup_pending)
-			dev_info(c->link.dev, "client %d: power on and LED failed (%d), retrying\n",
-				 c->link.id, err);
+			dev_info_ratelimited(c->link.dev, "client %d: power on and LED failed (%d), retrying\n",
+					     c->link.id, err);
 		c->setup_pending = true;
 		return;
 	}
@@ -1037,8 +1091,8 @@ static void ruxc_gip_setup(struct ruxc_gip_client *c)
 		return;
 	c->stage = RUXC_GIP_POWERED;
 	c->auth_moved = jiffies;
-	dev_info(c->link.dev, "client %d: power on%s sent\n", c->link.id,
-		 c->query.class ? "" : " and LED");
+	dev_info_ratelimited(c->link.dev, "client %d: power on%s sent\n", c->link.id,
+			     c->query.class ? "" : " and LED");
 }
 
 /*
@@ -1063,8 +1117,8 @@ static void ruxc_gip_serial_request(struct ruxc_gip_client *c)
 			    ruxc_gip_next(&c->seq), -1, ask, sizeof(ask));
 	err = n < 0 ? n : ruxc_gip_send(c, out, n);
 	if (err)
-		dev_info(c->link.dev, "client %d: serial number request not sent (%d)\n",
-			 c->link.id, err);
+		dev_info_ratelimited(c->link.dev, "client %d: serial number request not sent (%d)\n",
+				     c->link.id, err);
 }
 
 /* The last word on the serial number; @len 0: there is none. */
@@ -1074,11 +1128,11 @@ static void ruxc_gip_serial_done(struct ruxc_gip_client *c, const u8 *serial,
 	c->serial = len ? RUXC_GIP_SERIAL_KNOWN : RUXC_GIP_SERIAL_NONE;
 	/* The number itself identifies somebody's controller: never logged. */
 	if (len)
-		dev_info(c->link.dev, "client %d: serial number received (%zu characters)\n",
-			 c->link.id, len);
+		dev_info_ratelimited(c->link.dev, "client %d: serial number received (%zu characters)\n",
+				     c->link.id, len);
 	else
-		dev_info(c->link.dev, "client %d: no serial number: %s\n",
-			 c->link.id, why);
+		dev_info_ratelimited(c->link.dev, "client %d: no serial number: %s\n",
+				     c->link.id, why);
 	if (len && c->link.events->serial)
 		c->link.events->serial(c->link.ctx, serial, len);
 }
@@ -1154,8 +1208,8 @@ static void ruxc_gip_controls(struct ruxc_gip_client *c,
 static void ruxc_gip_query_done(struct ruxc_gip_client *c,
 				const struct ruxc_controls *k)
 {
-	dev_info(c->link.dev, "client %d: said what controls it has\n",
-		 c->link.id);
+	dev_info_ratelimited(c->link.dev, "client %d: said what controls it has\n",
+			     c->link.id);
 	ruxc_gip_controls(c, k);
 	memset(&c->query, 0, sizeof(c->query));
 }
@@ -1177,8 +1231,8 @@ static void ruxc_gip_query(struct ruxc_gip_client *c)
 		return;
 	step = ruxc_query_ask(&c->query, request, &len, &silent, &k);
 	if (silent)
-		dev_info(c->link.dev, "client %d: does not say what controls it has\n",
-			 c->link.id);
+		dev_info_ratelimited(c->link.dev, "client %d: does not say what controls it has\n",
+				     c->link.id);
 	switch (step) {
 	case RUXC_QUERY_NOTHING:
 		break;
@@ -1293,15 +1347,16 @@ u64 ruxc_gip_headset_step(struct ruxc_gip_client *c, u64 now_ms)
 		case RUXC_HS_ON:
 			h->changed = h->reported;
 			if (!h->microphone)
-				dev_info(c->link.dev, "client %d: the headset plays without authentication, its link is not encrypted and its microphone stays off\n",
-					 c->link.id);
+				dev_info_ratelimited(c->link.dev, "client %d: the headset plays without authentication, its link is not encrypted and its microphone stays off\n",
+						     c->link.id);
 			c->link.events->headset_on(c->link.ctx, h);
 			break;
 		case RUXC_HS_GIVE_UP:
-			dev_info(c->link.dev, "client %d: headset without sound: %s\n",
-				 c->link.id, h->n_formats ?
-				 "no common audio format" :
-				 "it lists no audio format");
+			dev_info_ratelimited(c->link.dev, "client %d: headset without sound: %s\n",
+					     c->link.id, h->keyless ?
+					     "its link was not encrypted" : h->n_formats ?
+					     "no common audio format" :
+					     "it lists no audio format");
 			/* The device itself is still authenticated. */
 			if (!h->id && c->stage == RUXC_GIP_IDENTIFIED)
 				ruxc_gip_setup(c);
@@ -1345,8 +1400,8 @@ static void ruxc_gip_keepalive(struct ruxc_gip_client *c)
 		c->auth_progress_seen = c->auth_progress;
 		c->auth_progress_valid = true;
 		if (stalled) {
-			dev_info(c->link.dev, "client %d: authentication stalled\n",
-				 c->link.id);
+			dev_info_ratelimited(c->link.dev, "client %d: authentication stalled\n",
+					     c->link.id);
 			ruxc_gip_begin_auth(c);
 		}
 		break;
@@ -1363,27 +1418,24 @@ static void ruxc_gip_keepalive(struct ruxc_gip_client *c)
  * ruxc_gip_auth_step() - go on with one that stopped answering
  * @c: client
  *
- * Starts an authentication of a gamepad or headset that has not moved for RUXC_GIP_AUTH_WAIT_MS,
- * starts it again or gives it up, as at a keep-alive. Not every controller
- * sends those.
+ * Starts an authentication that has not moved for RUXC_GIP_AUTH_WAIT_MS, starts
+ * it again or gives it up, as at a keep-alive. Not every controller sends
+ * those.
  *
  * Return: in how many ms to call it again, or 0.
  */
 u64 ruxc_gip_auth_step(struct ruxc_gip_client *c)
 {
+	unsigned long now = jiffies;
 	unsigned long due;
 
-	/* The rest is authenticated only at its own messages. */
-	if (!c->auth_late &&
-	    (ruxc_gip_connected(c) || c->auth_given_up ||
-	     (c->stage >= RUXC_GIP_IDENTIFIED && !c->gamepad &&
-	      !ruxc_gip_is_headset(c))))
+	if (!c->auth_late && (ruxc_gip_connected(c) || c->auth_given_up))
 		return 0;
 	if (c->stage < RUXC_GIP_POWERED)
 		return RUXC_GIP_AUTH_WAIT_MS;
 	due = c->auth_moved + msecs_to_jiffies(RUXC_GIP_AUTH_WAIT_MS);
-	if (time_before(jiffies, due))
-		return max(jiffies_to_msecs(due - jiffies), 1);
+	if (time_before(now, due))
+		return max(jiffies_to_msecs(due - now), 1);
 	if (c->auth_late) {
 		/* Too late now: whoever answers this is not the controller. */
 		ruxc_auth_wipe(&c->auth);
@@ -1392,13 +1444,80 @@ u64 ruxc_gip_auth_step(struct ruxc_gip_client *c)
 		return 0;
 	}
 	if (c->stage == RUXC_GIP_AUTHENTICATING)
-		dev_info(c->link.dev, "client %d: authentication stalled\n",
-			 c->link.id);
+		dev_info_ratelimited(c->link.dev, "client %d: authentication stalled\n",
+				     c->link.id);
 	/* A send that fails is tried again the next time. */
 	c->auth_moved = jiffies;
 	ruxc_gip_begin_auth(c);
 	return !c->auth_late && (ruxc_gip_connected(c) || c->auth_given_up) ?
 	       0 : RUXC_GIP_AUTH_WAIT_MS;
+}
+
+static bool ruxc_gip_transfer_waits(const struct ruxc_gip_rx *rx)
+{
+	return rx->active && rx->repeats < RUXC_GIP_CHUNK_REPEATS;
+}
+
+/* Whether ruxc_gip_chunk_step() has to be called: a transfer is under way. */
+bool ruxc_gip_receiving(const struct ruxc_gip_client *c)
+{
+	int i;
+
+	for (i = 0; i < RUXC_GIP_ACCESSORIES; i++)
+		if (ruxc_gip_transfer_waits(&c->accessories[i].rx))
+			return true;
+	return ruxc_gip_transfer_waits(&c->rx);
+}
+
+static u64 ruxc_gip_chunk_again(struct ruxc_gip_client *c,
+				struct ruxc_gip_rx *rx)
+{
+	struct ruxc_gip_ack ack;
+	u8 out[16];
+	u64 wait;
+	int n;
+
+	if (!ruxc_gip_rx_again(rx, &ack, &wait))
+		return wait;
+	dev_dbg(c->link.dev, "client %d: command %#04x stands still at %u of %u bytes, acknowledged again\n",
+		c->link.id, rx->cmd, rx->received, rx->len);
+	n = ruxc_gip_ack_encode(out, sizeof(out), &ack);
+	if (n > 0)
+		ruxc_gip_send(c, out, n);
+	return wait;
+}
+
+/**
+ * ruxc_gip_chunk_step() - acknowledge again what stands still
+ * @c: client
+ *
+ * For transfers from the controller and its accessories.
+ *
+ * Return: in how many ms to call it again, or 0.
+ */
+u64 ruxc_gip_chunk_step(struct ruxc_gip_client *c)
+{
+	u64 ms, wait = ruxc_gip_chunk_again(c, &c->rx);
+	int i;
+
+	for (i = 0; i < RUXC_GIP_ACCESSORIES; i++) {
+		ms = ruxc_gip_chunk_again(c, &c->accessories[i].rx);
+		if (ms)
+			wait = wait ? min(wait, ms) : ms;
+	}
+	return wait;
+}
+
+/*
+ * Whether an announce repeats the one before the last identify request, sent
+ * at @at. The LucidSound LS35X announces itself twice within a few ms; a
+ * second request makes it start over and leave after 2 s (xone). A later
+ * announce can mean that the request was lost.
+ */
+static bool ruxc_gip_announce_repeats(bool sent, unsigned long at)
+{
+	return sent && time_before(jiffies, at +
+				   msecs_to_jiffies(RUXC_GIP_ANNOUNCE_MS));
 }
 
 static void ruxc_gip_announce(struct ruxc_gip_client *c,
@@ -1421,6 +1540,9 @@ static void ruxc_gip_announce(struct ruxc_gip_client *c,
 		return;
 	}
 
+	if (!ruxc_gip_connected(c) &&
+	    ruxc_gip_announce_repeats(c->identify_sent, c->t_identify))
+		return;
 	if (c->rx.active && c->stage < RUXC_GIP_IDENTIFIED) {
 		/*
 		 * The controller announces again about every 0.5 s while it
@@ -1433,8 +1555,8 @@ static void ruxc_gip_announce(struct ruxc_gip_client *c,
 			return;
 		}
 		ruxc_gip_reset(c);
-		dev_info(c->link.dev, "client %d: identify transfer stalled, asking again\n",
-			 c->link.id);
+		dev_info_ratelimited(c->link.dev, "client %d: identify transfer stalled, asking again\n",
+				     c->link.id);
 	} else if (ruxc_gip_connected(c)) {
 		/*
 		 * The receiver holds the link key now and there is no way to
@@ -1444,16 +1566,16 @@ static void ruxc_gip_announce(struct ruxc_gip_client *c,
 		 * key: its input device stays.
 		 */
 		if (!c->announces_ignored++)
-			dev_info(c->link.dev, "client %d: announce of a connected controller ignored\n",
-				 c->link.id);
+			dev_info_ratelimited(c->link.dev, "client %d: announce of a connected controller ignored\n",
+					     c->link.id);
 		return;
 	} else if (c->stage >= RUXC_GIP_IDENTIFIED) {
 		/* A new controller session before the key: start over. */
 		ruxc_gip_reset(c);
 		for (n = 0; n < RUXC_GIP_ACCESSORIES; n++)
 			ruxc_gip_accessory_detach(c, &c->accessories[n]);
-		dev_info(c->link.dev, "client %d: announce again, starting over\n",
-			 c->link.id);
+		dev_info_ratelimited(c->link.dev, "client %d: announce again, starting over\n",
+				     c->link.id);
 	}
 
 	first = c->stage == RUXC_GIP_NEW;
@@ -1476,11 +1598,13 @@ static void ruxc_gip_announce(struct ruxc_gip_client *c,
 		return;
 	}
 	c->stage = RUXC_GIP_IDENTIFY_REQUESTED;
+	c->identify_sent = true;
+	c->t_identify = jiffies;
 	c->chunk_since_announce = false;
 	if (first)
-		dev_info(c->link.dev, "client %d: announce %04x:%04x, firmware %u.%u.%u.%u: identify requested\n",
-			 c->link.id, c->vendor, c->product, c->fw[0], c->fw[1],
-			 c->fw[2], c->fw[3]);
+		dev_info_ratelimited(c->link.dev, "client %d: announce %04x:%04x, firmware %u.%u.%u.%u: identify requested\n",
+				     c->link.id, c->vendor, c->product, c->fw[0], c->fw[1],
+				     c->fw[2], c->fw[3]);
 }
 
 /* Input reports, raw reports and the Guide key go up once it is ready. */
@@ -1530,16 +1654,17 @@ static void ruxc_gip_identified(struct ruxc_gip_client *c, const u8 *data,
 	if (c->gamepad)
 		ruxc_gp_for_device(&c->feat, c->vendor, c->product,
 				   c->fw[0] << 8 | c->fw[1]);
-	dev_info(c->link.dev, "client %d: identify reply complete (%zu bytes)\n",
-		 c->link.id, len);
+	dev_info_ratelimited(c->link.dev, "client %d: identify reply complete (%zu bytes)\n",
+			     c->link.id, len);
 	if (c->gamepad)
-		dev_info(c->link.dev, "client %d: gamepad (share %d, counters %d, paddles %d, adaptive %d)\n",
-			 c->link.id, c->feat.share, c->feat.dli,
-			 c->feat.paddles, c->feat.adaptive);
+		dev_info_ratelimited(c->link.dev, "client %d: gamepad (share %d, counters %d, paddles %d, adaptive %d)\n",
+				     c->link.id, c->feat.share, c->feat.dli,
+				     c->feat.paddles, c->feat.adaptive);
 	else
-		dev_info(c->link.dev, "client %d: %s%s\n", c->link.id,
-			 ruxc_gp_class_name(c->class),
-			 c->driver && c->driver->setup_input ? "" : ": no input device");
+		dev_info_ratelimited(c->link.dev, "client %d: %s%s\n", c->link.id,
+				     ruxc_gp_class_name(c->class),
+				     c->driver && c->driver->setup_input ? "" :
+				     ": no input device");
 	if (c->class == RUXC_GP_CLASS_HEADSET) {
 		ruxc_gip_headset_found(c, 0, c->vendor, c->product, data, len);
 		/* It is powered on once its audio format is agreed. */
@@ -1699,6 +1824,9 @@ static void ruxc_gip_accessory_announce(struct ruxc_gip_client *c,
 		dev.product = get_unaligned_le16(p + 10);
 		dev.version = p[12] << 8 | p[14];
 	}
+	if (a->announced && !memcmp(&a->dev, &dev, sizeof(dev)) &&
+	    ruxc_gip_announce_repeats(a->identify_sent, a->t_identify))
+		return;
 	/*
 	 * The same one again stays attached and is asked again, as in xone
 	 * (which ignores the reply). Otherwise it is new or another one, or
@@ -1725,9 +1853,12 @@ static void ruxc_gip_accessory_announce(struct ruxc_gip_client *c,
 	n = ruxc_gip_encode(out, sizeof(out), RUXC_GIP_IDENTIFY,
 			    RUXC_GIP_OPT_INTERNAL | id,
 			    ruxc_gip_next(&c->seq), -1, NULL, 0);
-	if (n > 0 && !ruxc_gip_send(c, out, n))
+	if (n > 0 && !ruxc_gip_send(c, out, n)) {
+		a->identify_sent = true;
+		a->t_identify = jiffies;
 		dev_dbg(c->link.dev, "client %d: accessory %u asked to identify itself\n",
 			c->link.id, id);
+	}
 }
 
 /*

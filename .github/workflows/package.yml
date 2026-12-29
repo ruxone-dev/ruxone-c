@@ -49,6 +49,8 @@ jobs:
           - {name: arch, recipe: arch, image: "library/archlinux:base-devel"}
           # The same package for every Debian and Ubuntu.
           - {name: debian, recipe: deb, image: "library/debian:testing"}
+          # The same package for every Fedora.
+          - {name: fedora, recipe: rpm, image: "library/fedora:45"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

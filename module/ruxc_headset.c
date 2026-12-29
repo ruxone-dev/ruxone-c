@@ -38,6 +38,7 @@
 /* A suggestion without an answer is repeated (xone waits for good). */
 #define HS_FORMAT_MS	1000
 #define HS_FORMAT_TRIES	4
+#define HS_KEY_MS	30000	/* for an encrypted link, from POWER on */
 #define HS_VOLUME_MS	500
 #define HS_VOLUME_TRIES	2
 /* Times a microphone is turned off that does not say it is. */
@@ -477,8 +478,15 @@ enum ruxc_hs_do ruxc_hs_step(struct ruxc_headset *h,
 			ruxc_hs_msg_power(msg, HS_POWER_ON);
 			return RUXC_HS_SEND;
 		}
-		if (!allowed->sound)
+		if (!allowed->sound) {
+			/* Another headset may be waiting for its place. */
+			if (now_ms >= h->began_ms + HS_KEY_MS) {
+				h->keyless = true;
+				return ruxc_hs_fail(h);
+			}
+			*wait_ms = h->began_ms + HS_KEY_MS - now_ms;
 			return RUXC_HS_WAIT;
+		}
 		h->state = RUXC_HS_RUNNING;
 		h->microphone = allowed->microphone;
 		if (h->reported && !h->microphone)

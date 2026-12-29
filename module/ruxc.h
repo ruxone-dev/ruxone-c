@@ -30,6 +30,7 @@
  */
 #define RUXC_EVENT_QUEUE		128
 #define RUXC_EVENT_DATA_MAX	112	/* data frames leave the rest free */
+#define RUXC_EVENT_JOIN_MAX	120	/* requests to pair or associate, too */
 #define RUXC_EVENT_SOUND_MAX	16	/* frames with nothing but samples */
 
 /* test_gip: longest frame body, a packet from a headset's microphone. */
@@ -96,6 +97,8 @@ struct ruxc_client {
 	struct ruxc_light *light;	/* Guide light (ruxc_light.c) */
 	bool keyed;		/* link key installed in the receiver */
 	bool protected_tx;	/* encryption enabled: frames sent protected */
+	bool encrypt_again;	/* enabling it failed; the tick retries */
+	u8 encrypt_tries;
 	bool detached;		/* GIP state and devices dropped */
 	bool off;		/* told to switch off: its frames are ignored */
 	struct ruxc_off_timer off_timer;	/* while off */
@@ -109,6 +112,8 @@ struct ruxc_client {
 	struct ruxc_gp_keyboards keyboards;	/* registered for it */
 	bool types;		/* it may type, as last seen in "chatpad" */
 	struct ruxc_sound *sound;	/* of its headset (ruxc_sound.c) */
+	u8 sound_tries;		/* that failed to make it */
+	u64 sound_again_ms;	/* when to try again */
 	bool off_air;		/* test_gip: frames go to the simulation only */
 	unsigned int frames, frames_protected;
 };
@@ -156,6 +161,7 @@ struct ruxc_session {
 	bool ff_on;			/* under ruxc_ff_lock */
 	struct delayed_work light;	/* sends stored Guide lights */
 	bool light_on;			/* under ruxc_light_lock */
+	struct delayed_work chunks;	/* repeats acknowledgments */
 	struct delayed_work headsets;	/* starts them, sets their volume */
 	/* By slot, for the receive completion; the same as in the client. */
 	struct ruxc_sound __rcu *sound[RUXC_MAX_CLIENTS];
@@ -320,6 +326,7 @@ void ruxc_test_sound(struct ruxc_dev *xd, u8 wcid, const u8 *addr,
 /* ruxc_input.c */
 void ruxc_pad_add(struct ruxc_dev *xd, struct ruxc_client *c,
 		  const struct ruxc_controls *k);
+void ruxc_pad_release(struct ruxc_client *c);
 void ruxc_pad_input(struct ruxc_client *c, u8 cmd, const u8 *data,
 		    size_t len);
 bool ruxc_pad_used(struct ruxc_client *c);
@@ -356,6 +363,8 @@ void ruxc_chatpad_remove(struct ruxc_client *c);
 
 /* ruxc_sound.c */
 void ruxc_sound_add(struct ruxc_client *c, const struct ruxc_headset *h);
+u64 ruxc_sound_again(struct ruxc_client *c, const struct ruxc_headset *h,
+		     u64 now_ms);
 void ruxc_sound_remove(struct ruxc_client *c);
 void ruxc_sound_volume(struct ruxc_client *c,
 		       const struct ruxc_hs_volume *v);

@@ -34,6 +34,8 @@
 #define SOUND_HEADER	6		/* of a GIP packet with samples */
 #define SOUND_FRAME	(RUXC_GIP_FRAME_HDR + SOUND_HEADER + \
 			 RUXC_HS_INTERVAL_MAX)
+#define SOUND_TRIES	5		/* to make the card */
+#define SOUND_RETRY_MS	2000
 #define SOUND_INTERVAL	ms_to_ktime(RUXC_HS_INTERVAL_MS)
 
 /* Mixer controls: private_value is the field, as RUXC_HS_SET_*. */
@@ -760,18 +762,40 @@ void ruxc_sound_add(struct ruxc_client *c, const struct ruxc_headset *h)
 
 	c->sound = s;
 	rcu_assign_pointer(xd->s.sound[c->wcid - 1], s);
-	dev_info(ruxc_dev_of(xd), "client %d: headset sound on: card %d, plays %u Hz x%u, records %u Hz x%u\n",
-		 c->wcid, card->number, ruxc_hs_rate(s->formats.out),
-		 ruxc_hs_channels(s->formats.out),
-		 s->microphone ? ruxc_hs_rate(s->formats.in) : 0,
-		 s->microphone ? ruxc_hs_channels(s->formats.in) : 0);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: headset sound on: card %d, plays %u Hz x%u, records %u Hz x%u\n",
+			     c->wcid, card->number, ruxc_hs_rate(s->formats.out),
+			     ruxc_hs_channels(s->formats.out),
+			     s->microphone ? ruxc_hs_rate(s->formats.in) : 0,
+			     s->microphone ? ruxc_hs_channels(s->formats.in) : 0);
 	return;
 
 fail_card:
 	snd_card_free(card);
 fail:
-	dev_err(ruxc_dev_of(xd), "client %d: no sound card for the headset (%d)\n",
-		c->wcid, err);
+	c->sound_tries++;
+	c->sound_again_ms = ruxc_now_ms(xd) + SOUND_RETRY_MS;
+	dev_err_ratelimited(ruxc_dev_of(xd), "client %d: no sound card for the headset (%d)%s\n",
+			    c->wcid, err,
+			    c->sound_tries < SOUND_TRIES ? ", trying again" : "");
+}
+
+/**
+ * ruxc_sound_again() - make a sound card that could not be made
+ * @c: client with a running headset, under the session lock
+ * @h: the headset
+ * @now_ms: current time
+ *
+ * Return: in how many ms to call it again, or 0.
+ */
+u64 ruxc_sound_again(struct ruxc_client *c, const struct ruxc_headset *h,
+		     u64 now_ms)
+{
+	if (c->sound || c->sound_tries >= SOUND_TRIES)
+		return 0;
+	if (now_ms < c->sound_again_ms)
+		return c->sound_again_ms - now_ms;
+	ruxc_sound_add(c, h);
+	return c->sound || c->sound_tries >= SOUND_TRIES ? 0 : SOUND_RETRY_MS;
 }
 
 /**
@@ -790,8 +814,8 @@ void ruxc_sound_remove(struct ruxc_client *c)
 	c->sound = NULL;
 	rcu_assign_pointer(xd->s.sound[c->wcid - 1], NULL);
 	ruxc_sound_halt(s);
-	dev_info(ruxc_dev_of(xd), "client %d: headset sound off (%u packets sent, %u dropped, %u failed, %u received)\n",
-		 c->wcid, s->sent, s->dropped, s->failed, s->recorded);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: headset sound off (%u packets sent, %u dropped, %u failed, %u received)\n",
+			     c->wcid, s->sent, s->dropped, s->failed, s->recorded);
 	snd_card_free_when_closed(s->card);
 }
 

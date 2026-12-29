@@ -103,6 +103,7 @@ struct ruxc_headset {
 	bool timed;			/* @next_ms counts */
 	u64 next_ms;			/* not before that */
 	u64 began_ms;			/* first step in RUXC_HS_STARTING */
+	bool keyless;			/* failed: no encrypted link */
 	bool heard;			/* it sent samples */
 	bool reported;			/* it sent its volume */
 	bool preset;			/* xone's volume still to be sent */

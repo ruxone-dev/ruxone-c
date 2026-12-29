@@ -14,8 +14,6 @@ set -euo pipefail
 mode=${1-}
 [[ $mode == required || $mode == optional ]] || { echo "Usage: $0 required|optional" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
-# kzalloc_obj() came with 7.0.
-oldest=7.0
 
 report() {
     echo "$1"
@@ -60,9 +58,12 @@ done | sort -u)
 built=0
 for tree in "${trees[@]}"; do
     release=$(<"$tree/include/config/kernel.release")
-    if ! printf '%s\n' "$oldest" "$release" | sort -VC; then
-        report "$PRETTY_NAME, kernel $release: **not built**, the module needs $oldest or newer"
-        echo "::warning title=Not built::$PRETTY_NAME has kernel $release; the module needs $oldest or newer"
+    # The same check as DKMS uses.
+    if ! why=$("$root/packaging/dkms/kernel-check.sh" "$release" "$tree" 2>&1 >/dev/null); then
+        # The rest names other drivers.
+        why=${why%%$'\n'*}
+        report "$PRETTY_NAME, **not built**. $why"
+        echo "::warning title=Not built::$PRETTY_NAME: $why"
         continue
     fi
     "$root/scripts/build.sh" "$tree"

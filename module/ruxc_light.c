@@ -70,7 +70,7 @@ static void ruxc_light_want(struct ruxc_light *l, u8 mode, u8 brightness)
 		l->want.brightness = brightness;
 		l->pending = true;
 		if (l->xd->s.light_on)
-			mod_delayed_work(system_wq, &l->xd->s.light, 0);
+			mod_delayed_work(system_percpu_wq, &l->xd->s.light, 0);
 	}
 	spin_unlock_irqrestore(&ruxc_light_lock, flags);
 }
@@ -177,13 +177,13 @@ void ruxc_light_add(struct ruxc_dev *xd, struct ruxc_client *c)
 	if (err)
 		goto fail;
 	c->light = l;
-	dev_info(ruxc_dev_of(xd), "client %d: Guide light %s registered\n",
-		 c->wcid, l->name);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: Guide light %s registered\n",
+			     c->wcid, l->name);
 	return;
 fail:
 	kfree(l);
-	dev_err(ruxc_dev_of(xd), "client %d: no Guide light (%d)\n", c->wcid,
-		err);
+	dev_err_ratelimited(ruxc_dev_of(xd), "client %d: no Guide light (%d)\n", c->wcid,
+			    err);
 }
 
 /**
@@ -214,8 +214,8 @@ void ruxc_light_remove(struct ruxc_dev *xd, struct ruxc_client *c)
 	l->xd = NULL;
 	spin_unlock_irq(&ruxc_light_lock);
 	led_classdev_unregister(&l->cdev);
-	dev_info(ruxc_dev_of(xd), "client %d: Guide light removed (%u messages, %u failed)\n",
-		 c->wcid, l->sends, l->failed);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: Guide light removed (%u messages, %u failed)\n",
+			     c->wcid, l->sends, l->failed);
 	kfree(l);
 }
 
@@ -290,7 +290,7 @@ void ruxc_light_kick(struct ruxc_dev *xd)
 {
 	spin_lock_irq(&ruxc_light_lock);
 	if (xd->s.light_on)
-		mod_delayed_work(system_wq, &xd->s.light, 0);
+		mod_delayed_work(system_percpu_wq, &xd->s.light, 0);
 	spin_unlock_irq(&ruxc_light_lock);
 }
 

@@ -1422,7 +1422,10 @@ static void ruxc_gip_identify_capture(struct kunit *test)
 			-ENODATA);
 	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h1, 6, data, 122, &ack),
 			RUXC_GIP_RX_ACK);
-	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h3, 6, data, 31, &ack),
+	/* Other bytes for a part that is there. */
+	memcpy(other, h2, sizeof(other));
+	other[5] = 1;
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, other, 6, data, 122, &ack),
 			-ERANGE);
 	KUNIT_EXPECT_FALSE(test, rx.active);
 	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h1, 6, data, 122, &ack),
@@ -1445,6 +1448,98 @@ static void ruxc_gip_identify_capture(struct kunit *test)
 	ruxc_gip_rx_init(&rx, 1, buf, 512);
 	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h1, 6, data, 122, &ack),
 			-EINVAL);
+}
+
+/*
+ * The same reply with a chunk missing in the middle, as with a device that
+ * goes on without waiting (xone, LucidSound LS35X).
+ */
+static void ruxc_gip_chunk_missing(struct kunit *test)
+{
+	static const u8 h1[] = { 0x04, 0xf0, 0x02, 0x7a, 0x93, 0x02 };
+	static const u8 h2[] = { 0x04, 0xb0, 0x02, 0xfa, 0x00, 0x7a };
+	static const u8 h3[] = { 0x04, 0xb0, 0x02, 0x1f, 0xf4, 0x01 };
+	static const u8 h4[] = { 0x04, 0xa0, 0x02, 0x00, 0x93, 0x02 };
+	static const u8 wrong[] = { 0x04, 0xa0, 0x02, 0x00, 0x90, 0x00 };
+	u8 *buf = kunit_kzalloc(test, 512, GFP_KERNEL);
+	struct ruxc_gip_ack ack;
+	struct ruxc_gip_rx rx;
+	u8 data[275];
+	int i;
+
+	KUNIT_ASSERT_NOT_NULL(test, buf);
+	for (i = 0; i < sizeof(data); i++)
+		data[i] = i * 7 + 3;
+	ruxc_gip_rx_init(&rx, 0, buf, 512);
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h1, 6, data, 122, &ack),
+			RUXC_GIP_RX_ACK);
+	/* The second one is missing: told once what came before it. */
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h3, 6, data + 244, 31, &ack),
+			RUXC_GIP_RX_ACK);
+	KUNIT_EXPECT_EQ(test, ack.length, 122);
+	KUNIT_EXPECT_EQ(test, ack.remaining, 153);
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h3, 6, data + 244, 31, &ack),
+			RUXC_GIP_RX_PENDING);
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h1, 6, data, 122, &ack),
+			RUXC_GIP_RX_PENDING);
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h4, 6, NULL, 0, &ack),
+			RUXC_GIP_RX_PENDING);
+	/* It goes on from there. */
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h2, 6, data + 122, 122, &ack),
+			RUXC_GIP_RX_ACK);
+	KUNIT_EXPECT_EQ(test, ack.length, 244);
+	/* The last one is missing: the end comes too early. */
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h4, 6, NULL, 0, &ack),
+			RUXC_GIP_RX_ACK);
+	KUNIT_EXPECT_EQ(test, ack.length, 244);
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, h3, 6, data + 244, 31, &ack),
+			RUXC_GIP_RX_ACK);
+	KUNIT_EXPECT_EQ(test, ack.remaining, 0);
+	/* The offset of the end does not count. */
+	KUNIT_EXPECT_EQ(test, gip_rx(test, &rx, wrong, 6, NULL, 0, &ack),
+			RUXC_GIP_RX_COMPLETE);
+	KUNIT_EXPECT_EQ(test, rx.len, 275);
+	KUNIT_EXPECT_MEMEQ(test, buf, data, sizeof(data));
+}
+
+/* A transfer that stands still is acknowledged again, five times at most. */
+static void ruxc_gip_chunk_stands(struct kunit *test)
+{
+	static const u8 h1[] = { 0x04, 0xf0, 0x02, 0x7a, 0x93, 0x02 };
+	static const u8 h2[] = { 0x04, 0xb0, 0x02, 0xfa, 0x00, 0x7a };
+	struct ruxc_gip_ack ack = { };
+	struct ruxc_gip_rx rx;
+	u8 data[244] = { };
+	u64 wait;
+	int i;
+
+	ruxc_gip_rx_init(&rx, 0, NULL, 512);
+	KUNIT_EXPECT_FALSE(test, ruxc_gip_rx_again(&rx, &ack, &wait));
+	KUNIT_EXPECT_EQ(test, wait, 0);
+	gip_rx(test, &rx, h1, 6, data, 122, &ack);
+	/* Not yet. */
+	KUNIT_EXPECT_FALSE(test, ruxc_gip_rx_again(&rx, &ack, &wait));
+	KUNIT_EXPECT_GT(test, wait, 0);
+	KUNIT_EXPECT_LE(test, wait, RUXC_GIP_CHUNK_MS);
+	for (i = 0; i < 3; i++) {
+		rx.said -= msecs_to_jiffies(RUXC_GIP_CHUNK_MS) + 1;
+		ack.length = 0;
+		KUNIT_EXPECT_TRUE(test, ruxc_gip_rx_again(&rx, &ack, &wait));
+		KUNIT_EXPECT_EQ(test, ack.length, 122);
+		KUNIT_EXPECT_EQ(test, ack.remaining, 153);
+		KUNIT_EXPECT_EQ(test, wait, RUXC_GIP_CHUNK_MS);
+	}
+	/* The next chunk starts the count again. */
+	gip_rx(test, &rx, h2, 6, data + 122, 122, &ack);
+	for (i = 0; i < 5; i++) {
+		rx.said -= msecs_to_jiffies(RUXC_GIP_CHUNK_MS) + 1;
+		KUNIT_EXPECT_TRUE(test, ruxc_gip_rx_again(&rx, &ack, &wait));
+		KUNIT_EXPECT_EQ(test, ack.length, 244);
+	}
+	KUNIT_EXPECT_EQ(test, wait, 0);
+	rx.said -= msecs_to_jiffies(RUXC_GIP_CHUNK_MS) + 1;
+	KUNIT_EXPECT_FALSE(test, ruxc_gip_rx_again(&rx, &ack, &wait));
+	KUNIT_EXPECT_TRUE(test, rx.active);
 }
 
 /* The host's 82-byte AUTH message as Windows sent it (AUTH seq 7). */
@@ -1523,6 +1618,7 @@ struct gip_link_test {
 	u8 key[16];
 	int keys;
 	int fail_from;		/* sends from this index fail (0 = never) */
+	int lose_ack;		/* this acknowledgment is lost (0 = none) */
 	u8 fail_cmd;		/* sends of this command fail (0 = none) */
 	bool clear;		/* frames are fed as not protected */
 	u64 now;		/* of the headset steps, ms */
@@ -1716,6 +1812,8 @@ static int gip_test_send(void *ctx, const u8 *gip, size_t len)
 		t->sent_len[t->nsent] = len;
 	}
 	t->nsent++;
+	if (gip[0] == RUXC_GIP_ACK && t->lose_ack && !--t->lose_ack)
+		return 0;
 	if (t->sim)
 		ruxc_gip_sim_host(t->sim, gip, len);
 	return 0;
@@ -1742,6 +1840,25 @@ static void gip_test_emit(void *ctx, const u8 *gip, size_t len)
 	t->qcount++;
 }
 
+/* As if @ms passed since the last identify requests. */
+static void gip_test_later(struct gip_link_test *t, unsigned int ms)
+{
+	int i;
+
+	t->c->t_identify -= msecs_to_jiffies(ms) + 1;
+	for (i = 0; i < RUXC_GIP_ACCESSORIES; i++)
+		t->c->accessories[i].t_identify -= msecs_to_jiffies(ms) + 1;
+}
+
+/* A frame from the controller; time passes before each announce. */
+static void gip_test_deliver(struct gip_link_test *t, const u8 *frame,
+			     size_t len, bool protected)
+{
+	if (len && frame[0] == RUXC_GIP_ANNOUNCE)
+		gip_test_later(t, RUXC_GIP_ANNOUNCE_MS);
+	ruxc_gip_receive(t->c, frame, len, protected);
+}
+
 /* Deliver what the simulated controller sent, until it is quiet. */
 static void gip_test_run(struct gip_link_test *t)
 {
@@ -1751,7 +1868,7 @@ static void gip_test_run(struct gip_link_test *t)
 		i = t->qhead;
 		t->qhead = (t->qhead + 1) % ARRAY_SIZE(t->queue);
 		t->qcount--;
-		ruxc_gip_receive(t->c, t->queue[i], t->qlen[i], true);
+		gip_test_deliver(t, t->queue[i], t->qlen[i], true);
 	}
 }
 
@@ -1938,19 +2055,87 @@ static void ruxc_gip_identify_stall(struct kunit *test)
 	u8 a[4 + RUXC_GIP_ANNOUNCE_LEN] = { 0x02, 0x20, 0x05, 28 };
 	int sent;
 
-	ruxc_gip_receive(t->c, a, sizeof(a), true);
-	ruxc_gip_receive(t->c, start, sizeof(start), true);
+	gip_test_deliver(t, a, sizeof(a), true);
+	gip_test_deliver(t, start, sizeof(start), true);
 	sent = t->nsent;
 	/* The transfer moved since the last announce: wait. */
-	ruxc_gip_receive(t->c, a, sizeof(a), true);
+	gip_test_deliver(t, a, sizeof(a), true);
 	KUNIT_EXPECT_EQ(test, t->nsent, sent);
 	KUNIT_EXPECT_TRUE(test, t->c->rx.active);
 	/* Only the same chunk again (acknowledged): identify once more. */
-	ruxc_gip_receive(t->c, start, sizeof(start), true);
+	gip_test_deliver(t, start, sizeof(start), true);
 	KUNIT_EXPECT_EQ(test, t->nsent, sent + 1);
-	ruxc_gip_receive(t->c, a, sizeof(a), true);
+	gip_test_deliver(t, a, sizeof(a), true);
 	KUNIT_EXPECT_EQ(test, t->nsent, sent + 2);
 	KUNIT_EXPECT_FALSE(test, t->c->rx.active);
+}
+
+/* A second announce at once asks for nothing (xone, LucidSound LS35X). */
+static void ruxc_gip_announce_twice(struct kunit *test)
+{
+	struct gip_link_test *t = gip_test_new(test, false);
+	u8 a[4 + RUXC_GIP_ANNOUNCE_LEN] = { 0x02, 0x20, 0x05, 28 };
+
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	KUNIT_EXPECT_EQ(test, t->nsent, 1);
+	/* The request may have been lost. */
+	gip_test_later(t, RUXC_GIP_ANNOUNCE_MS);
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	KUNIT_EXPECT_EQ(test, t->nsent, 2);
+	/* The same once it identified itself: not started over. */
+	t->c->stage = RUXC_GIP_POWERED;
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	KUNIT_EXPECT_EQ(test, t->c->stage, RUXC_GIP_POWERED);
+	gip_test_later(t, RUXC_GIP_ANNOUNCE_MS);
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	KUNIT_EXPECT_EQ(test, t->c->stage, RUXC_GIP_IDENTIFY_REQUESTED);
+	KUNIT_EXPECT_EQ(test, t->nsent, 3);
+	/* A request that was not sent does not count. */
+	gip_test_later(t, RUXC_GIP_ANNOUNCE_MS);
+	t->fail_cmd = RUXC_GIP_IDENTIFY;
+	t->c->stage = RUXC_GIP_POWERED;
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	t->fail_cmd = 0;
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	KUNIT_EXPECT_EQ(test, t->nsent, 4);
+
+	/* An accessory: the same one, not another one in its place. */
+	a[1] |= 1;
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	KUNIT_EXPECT_EQ(test, t->nsent, 5);
+	a[4 + 10]++;
+	ruxc_gip_receive(t->c, a, sizeof(a), false);
+	KUNIT_EXPECT_EQ(test, t->nsent, 6);
+}
+
+/* One of our acknowledgments is lost: the same exchange still ends. */
+static void ruxc_gip_handshake_loses(struct kunit *test)
+{
+	struct gip_link_test *t;
+	int lost, i;
+
+	for (lost = 0; lost < 12; lost++) {
+		t = gip_test_new(test, true);
+		t->lose_ack = lost + 1;
+		ruxc_gip_sim_start(t->sim);
+		gip_test_run(t);
+		for (i = 0; i < 3 && !ruxc_gip_authenticated(t->c); i++) {
+			KUNIT_EXPECT_TRUE(test, ruxc_gip_receiving(t->c));
+			t->c->rx.said -= msecs_to_jiffies(RUXC_GIP_CHUNK_MS) + 1;
+			ruxc_gip_chunk_step(t->c);
+			gip_test_run(t);
+		}
+		KUNIT_EXPECT_TRUE_MSG(test, ruxc_gip_authenticated(t->c),
+				      "without acknowledgment %d", lost);
+		KUNIT_EXPECT_EQ(test, t->c->auth_attempts, 1);
+		if (!t->lose_ack)
+			continue;
+		/* More than there are. */
+		KUNIT_EXPECT_GT(test, lost, 3);
+		break;
+	}
 }
 
 /* Before the key install a new announce still starts over. */
@@ -1962,16 +2147,16 @@ static void ruxc_gip_announce_before_key(struct kunit *test)
 
 	put_unaligned_le16(0x045e, a + 4 + 8);
 	put_unaligned_le16(0x0b12, a + 4 + 10);
-	ruxc_gip_receive(t->c, a, sizeof(a), true);
+	gip_test_deliver(t, a, sizeof(a), true);
 	KUNIT_EXPECT_EQ(test, t->c->stage, RUXC_GIP_IDENTIFY_REQUESTED);
 	t->c->stage = RUXC_GIP_AUTHENTICATING;
-	ruxc_gip_receive(t->c, a, sizeof(a), true);
+	gip_test_deliver(t, a, sizeof(a), true);
 	KUNIT_EXPECT_EQ(test, t->c->stage, RUXC_GIP_IDENTIFY_REQUESTED);
 	KUNIT_EXPECT_EQ(test, t->c->announces_ignored, 0);
 	KUNIT_EXPECT_EQ(test, t->nsent, 2);	/* two identify requests */
 
 	/* Input before authentication is dropped; no rumble either. */
-	ruxc_gip_receive(t->c, input, sizeof(input), true);
+	gip_test_deliver(t, input, sizeof(input), true);
 	KUNIT_EXPECT_EQ(test, t->inputs, 0);
 	KUNIT_EXPECT_EQ(test, t->c->early_input, 1);
 	KUNIT_EXPECT_EQ(test, gip_test_rumble(t, 1, 1), -EAGAIN);
@@ -1980,14 +2165,14 @@ static void ruxc_gip_announce_before_key(struct kunit *test)
 
 static void gip_test_feed(struct gip_link_test *t, const u8 *f, size_t n)
 {
-	ruxc_gip_receive(t->c, f, n, !t->clear);
+	gip_test_deliver(t, f, n, !t->clear);
 }
 
 static void gip_test_keepalive(struct gip_link_test *t)
 {
 	static const u8 keepalive[] = { 0x1f, 0x20, 1, 1, 6 };
 
-	ruxc_gip_receive(t->c, keepalive, sizeof(keepalive), true);
+	gip_test_deliver(t, keepalive, sizeof(keepalive), true);
 }
 
 static void ruxc_gip_host_rules(struct kunit *test)
@@ -2441,7 +2626,7 @@ static void ruxc_gip_sim_models(struct kunit *test)
 		for (n = 0; t->qcount && n < 64; n++) {
 			keys = t->st.keys;
 			profile = t->st.abs[RUXC_GP_AXIS_PROFILE];
-			ruxc_gip_receive(t->c, t->queue[t->qhead],
+			gip_test_deliver(t, t->queue[t->qhead],
 					 t->qlen[t->qhead], true);
 			t->qhead = (t->qhead + 1) % ARRAY_SIZE(t->queue);
 			t->qcount--;
@@ -4698,7 +4883,7 @@ static struct gip_link_test *gip_test_identified(struct kunit *test,
 
 		t->qhead = (t->qhead + 1) % ARRAY_SIZE(t->queue);
 		t->qcount--;
-		ruxc_gip_receive(t->c, t->queue[i], t->qlen[i], false);
+		gip_test_deliver(t, t->queue[i], t->qlen[i], false);
 	}
 	KUNIT_ASSERT_EQ(test, t->c->stage, RUXC_GIP_AUTHENTICATING);
 	return t;
@@ -4828,19 +5013,19 @@ static void ruxc_gip_keyless_late_failure(struct kunit *test)
 	gip_test_keyless(test, t);
 	KUNIT_EXPECT_TRUE(test, t->c->auth_late);
 	t->c->link.auth_must_fail = true;
-	ruxc_gip_receive(t->c, ack, sizeof(ack), false);
+	gip_test_deliver(t, ack, sizeof(ack), false);
 	KUNIT_EXPECT_FALSE(test, t->c->auth_late);
 	KUNIT_EXPECT_EQ(test, t->c->stage, RUXC_GIP_KEYLESS);
 
 	inputs = t->inputs;
-	ruxc_gip_receive(t->c, input, sizeof(input), false);
+	gip_test_deliver(t, input, sizeof(input), false);
 	KUNIT_EXPECT_EQ(test, t->inputs, inputs + 1);
 	/* As after a late success. */
 	t->c->stage = RUXC_GIP_AUTHENTICATED;
 	ruxc_gip_protected(t->c);
-	ruxc_gip_receive(t->c, input, sizeof(input), false);
+	gip_test_deliver(t, input, sizeof(input), false);
 	KUNIT_EXPECT_EQ(test, t->inputs, inputs + 1);
-	ruxc_gip_receive(t->c, input, sizeof(input), true);
+	gip_test_deliver(t, input, sizeof(input), true);
 	KUNIT_EXPECT_EQ(test, t->inputs, inputs + 2);
 }
 
@@ -4930,6 +5115,28 @@ static void ruxc_gip_keyless_not(struct kunit *test)
 	}
 }
 
+/* A stick that sends no keep-alives gets its three attempts, too. */
+static void ruxc_gip_stick_stalled(struct kunit *test)
+{
+	struct gip_link_test *t = gip_test_identified(test, RUXC_SIM_NOTHING);
+	int i;
+
+	t->qcount = 0;
+	t->c->gamepad = false;
+	t->c->class = RUXC_GP_CLASS_ARCADE_STICK;
+	t->c->stage = RUXC_GIP_POWERED;
+	t->c->auth_attempts = 0;
+	for (i = 0; i <= RUXC_GIP_AUTH_ATTEMPTS; i++) {
+		KUNIT_EXPECT_EQ(test, t->c->auth_attempts, i);
+		KUNIT_EXPECT_GT(test, ruxc_gip_auth_step(t->c), 0);
+		t->c->auth_moved -= msecs_to_jiffies(RUXC_GIP_AUTH_WAIT_MS) + 1;
+		ruxc_gip_auth_step(t->c);
+	}
+	KUNIT_EXPECT_EQ(test, t->c->stage, RUXC_GIP_AUTH_FAILED);
+	KUNIT_EXPECT_EQ(test, ruxc_gip_auth_step(t->c), 0);
+	KUNIT_EXPECT_EQ(test, t->readies, 0);
+}
+
 static void ruxc_gip_serial_known(struct kunit *test)
 {
 	struct gip_link_test *t = gip_test_serial_asked(test);
@@ -4994,7 +5201,7 @@ static void ruxc_gip_serial_attempts(struct kunit *test)
 		ruxc_gip_protected(t->c);
 		for (i = 0; i < 10; i++) {
 			if (mode == 1)
-				ruxc_gip_receive(t->c, not_ready,
+				gip_test_deliver(t, not_ready,
 						 sizeof(not_ready), true);
 			/* The second one after each request repeats it. */
 			KUNIT_EXPECT_EQ(test, t->c->serial_attempts,
@@ -5005,7 +5212,7 @@ static void ruxc_gip_serial_attempts(struct kunit *test)
 		KUNIT_EXPECT_EQ(test, t->c->serial, RUXC_GIP_SERIAL_NONE);
 		KUNIT_EXPECT_EQ(test, t->c->serial_not_ready, mode == 1);
 		/* A late answer changes nothing. */
-		ruxc_gip_receive(t->c, late, sizeof(late), true);
+		gip_test_deliver(t, late, sizeof(late), true);
 		KUNIT_EXPECT_EQ(test, t->c->serial, RUXC_GIP_SERIAL_NONE);
 		KUNIT_EXPECT_EQ(test, t->serials, 0);
 	}
@@ -5044,7 +5251,7 @@ static void ruxc_gip_serial_bounds(struct kunit *test)
 		memset(f + 6, '7', cases[i].len);
 		if (cases[i].len)
 			f[6 + cases[i].at] = cases[i].bad;
-		ruxc_gip_receive(t->c, f, 4 + f[3], true);
+		gip_test_deliver(t, f, 4 + f[3], true);
 		known = cases[i].known;
 		KUNIT_EXPECT_EQ_MSG(test, t->c->serial == RUXC_GIP_SERIAL_KNOWN,
 				    known, "number %d", i);
@@ -5083,10 +5290,14 @@ static struct kunit_case ruxc_gip_cases[] = {
 	KUNIT_CASE(ruxc_gip_host_packets),
 	KUNIT_CASE(ruxc_gip_parse_bounds),
 	KUNIT_CASE(ruxc_gip_identify_capture),
+	KUNIT_CASE(ruxc_gip_chunk_missing),
+	KUNIT_CASE(ruxc_gip_chunk_stands),
 	KUNIT_CASE(ruxc_gip_auth_chunks_capture),
 	KUNIT_CASE(ruxc_gip_handshake),
 	KUNIT_CASE(ruxc_gip_host_rules),
 	KUNIT_CASE(ruxc_gip_identify_stall),
+	KUNIT_CASE(ruxc_gip_announce_twice),
+	KUNIT_CASE(ruxc_gip_handshake_loses),
 	KUNIT_CASE(ruxc_gip_announce_before_key),
 	KUNIT_CASE(ruxc_gip_sim_leave_moments),
 	KUNIT_CASE(ruxc_gip_sim_models),
@@ -5114,6 +5325,7 @@ static struct kunit_case ruxc_gip_cases[] = {
 	KUNIT_CASE(ruxc_gip_accessory_sim),
 	KUNIT_CASE(ruxc_hs_formats_table),
 	KUNIT_CASE(ruxc_hs_starts),
+	KUNIT_CASE(ruxc_hs_never_allowed),
 	KUNIT_CASE(ruxc_hs_silent_start),
 	KUNIT_CASE(ruxc_hs_other_format),
 	KUNIT_CASE(ruxc_hs_chat),
@@ -5143,6 +5355,7 @@ static struct kunit_case ruxc_gip_cases[] = {
 	KUNIT_CASE(ruxc_gip_keyless_version_1),
 	KUNIT_CASE(ruxc_gip_keyless_silent),
 	KUNIT_CASE(ruxc_gip_keyless_not),
+	KUNIT_CASE(ruxc_gip_stick_stalled),
 	KUNIT_CASE(ruxc_gip_serial_known),
 	KUNIT_CASE(ruxc_gip_serial_refused),
 	KUNIT_CASE(ruxc_gip_serial_attempts),

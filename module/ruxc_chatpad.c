@@ -207,8 +207,8 @@ enum ruxc_gip_start ruxc_chatpad_start(struct ruxc_client *c, u8 id)
 	if (!err)
 		return RUXC_GIP_START_NOW;
 	ruxc_chatpad_stop(c);
-	dev_warn(ruxc_dev_of(c), "client %d: no keyboard for the Chatpad (%d)\n",
-		 c->wcid, err);
+	dev_warn_ratelimited(ruxc_dev_of(c), "client %d: no keyboard for the Chatpad (%d)\n",
+			     c->wcid, err);
 	return RUXC_GIP_START_LATER;
 }
 

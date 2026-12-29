@@ -42,6 +42,7 @@
 #define TICK			HZ
 #define RUXC_PLUGS_LOGGED	16	/* per client */
 #define POWER_OFF_MAX_MS	5000	/* a shutdown waits this long (xone) */
+#define RUXC_ENCRYPT_TRIES	5	/* one a second */
 #define RESET_RETRY_MS		5000	/* the USB core may drop a reset */
 #define POWER_OFF_LOOK_MS	250ULL	/* to notice an unplug meanwhile */
 #define IDLE_LOOK_MS		5000ULL	/* for what does not tell, as often as the load is read */
@@ -76,8 +77,9 @@ static u32 ruxc_idle_led(struct ruxc_dev *xd)
  *
  * Counts data and malformed frames; queues events for the event work
  * while the session accepts them. Data frames leave part of the queue
- * free, so that input never pushes out an event that nobody repeats (a
- * lost client). The works run on system_long_wq: receiver commands can
+ * free, and requests to pair or associate, which anybody can send, a smaller
+ * one, so that neither pushes out an event that nobody repeats (a lost
+ * client). The works run on system_long_wq: receiver commands can
  * take seconds. Runs in completion context.
  */
 void ruxc_rx_message(struct ruxc_dev *xd, const u8 *msg, size_t len)
@@ -109,7 +111,11 @@ void ruxc_rx_message(struct ruxc_dev *xd, const u8 *msg, size_t len)
 			room = RUXC_EVENT_SOUND_MAX;
 		}
 		break;
+	case RUXC_RX_PAIR:
+		room = RUXC_EVENT_JOIN_MAX;
+		break;
 	case RUXC_RX_ASSOC:
+		room = RUXC_EVENT_JOIN_MAX;
 		/*
 		 * Receive is promiscuous while pairing: keep only requests
 		 * addressed to this receiver (RA or BSSID).
@@ -494,8 +500,8 @@ static bool ruxc_log_plug(struct ruxc_client *c)
 		return false;
 	if (c->plugs++ < RUXC_PLUGS_LOGGED)
 		return true;
-	dev_info(ruxc_dev_of(c->xd), "client %d: more accessory changes, not logged any more\n",
-		 c->wcid);
+	dev_info_ratelimited(ruxc_dev_of(c->xd), "client %d: more accessory changes, not logged any more\n",
+			     c->wcid);
 	return false;
 }
 
@@ -520,9 +526,9 @@ static bool ruxc_link_accessory(void *ctx, u8 id,
 		note = ", not used: a second one";
 
 	if (ruxc_log_plug(c))
-		dev_info(ruxc_dev_of(c->xd), "client %d: accessory %u attached: %s %04x:%04x version %04x%s\n",
-			 c->wcid, id, ruxc_gp_class_name(class), dev->vendor,
-			 dev->product, dev->version, note);
+		dev_info_ratelimited(ruxc_dev_of(c->xd), "client %d: accessory %u attached: %s %04x:%04x version %04x%s\n",
+				     c->wcid, id, ruxc_gp_class_name(class), dev->vendor,
+				     dev->product, dev->version, note);
 	return used;
 }
 
@@ -553,8 +559,8 @@ static void ruxc_link_accessory_gone(void *ctx, u8 id)
 	if (ruxc_chatpad_is(c, id))
 		ruxc_chatpad_remove(c);
 	if (ruxc_log_plug(c))
-		dev_info(ruxc_dev_of(c->xd), "client %d: accessory %u detached\n",
-			 c->wcid, id);
+		dev_info_ratelimited(ruxc_dev_of(c->xd), "client %d: accessory %u detached\n",
+				     c->wcid, id);
 }
 
 /* What the receiver carries of other controllers' headsets leaves room. */
@@ -579,7 +585,10 @@ static bool ruxc_link_headset_room(void *ctx, unsigned int channels)
 
 static void ruxc_link_headset_on(void *ctx, const struct ruxc_headset *h)
 {
-	ruxc_sound_add(ctx, h);
+	struct ruxc_client *c = ctx;
+
+	c->sound_tries = 0;
+	ruxc_sound_add(c, h);
 }
 
 static void ruxc_link_headset_off(void *ctx)
@@ -641,6 +650,11 @@ static void ruxc_headsets_work(struct work_struct *work)
 		/* It gave up: another one may have waited for its place. */
 		if (busy && !ruxc_hs_busy(&c->gip->headset))
 			ms = 1;
+		if (ms)
+			wait = wait ? min(wait, ms) : ms;
+		if (c->gip->headset.state != RUXC_HS_RUNNING)
+			continue;
+		ms = ruxc_sound_again(c, &c->gip->headset, ruxc_now_ms(xd));
 		if (ms)
 			wait = wait ? min(wait, ms) : ms;
 	}
@@ -809,8 +823,8 @@ static void ruxc_gip_detach(struct ruxc_dev *xd, struct ruxc_client *c)
 	if (c->used)
 		ruxc_channel_gone(xd, c->wcid);
 	if (c->used)
-		dev_info(ruxc_dev_of(xd), "client %d: %u data frames received, %u of them protected\n",
-			 c->wcid, c->frames, c->frames_protected);
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: %u data frames received, %u of them protected\n",
+				     c->wcid, c->frames, c->frames_protected);
 	ruxc_sound_remove(c);
 	/* Another headset may have waited for its place. */
 	if (c->gip && ruxc_hs_busy(&c->gip->headset))
@@ -822,9 +836,9 @@ static void ruxc_gip_detach(struct ruxc_dev *xd, struct ruxc_client *c)
 	ruxc_controller_remove(c);	/* after its children */
 	if (c->gip) {
 		if (c->gip->announces_ignored || c->gip->early_input)
-			dev_info(ruxc_dev_of(xd), "client %d: %u announces after the key ignored, %u input messages before it dropped\n",
-				 c->wcid, c->gip->announces_ignored,
-				 c->gip->early_input);
+			dev_info_ratelimited(ruxc_dev_of(xd), "client %d: %u announces after the key ignored, %u input messages before it dropped\n",
+					     c->wcid, c->gip->announces_ignored,
+					     c->gip->early_input);
 		ruxc_gip_client_wipe(c->gip);
 		kfree_sensitive(c->gip);
 		c->gip = NULL;
@@ -972,17 +986,50 @@ void ruxc_channel_kick(struct ruxc_dev *xd)
 }
 
 /*
- * The client asks for encryption (after its link key): answer with the
- * enable-encryption client command; frames to it are sent protected
- * from then on.
+ * Have the controller encrypt its link: frames to it are sent protected from
+ * then on. The tick repeats a command that failed, as the controller may not
+ * ask again.
  */
-static void ruxc_encrypt(struct ruxc_dev *xd, int wcid)
+static void ruxc_encrypt_now(struct ruxc_dev *xd, struct ruxc_client *c)
 {
 	static const u8 data[2];
-	struct ruxc_client *c = &xd->s.clients[wcid - 1];
 	u8 buf[64];
 	bool first;
 	int n, err;
+
+	n = ruxc_client_command(xd->radio.addr, c->wcid, c->addr,
+				RUXC_CLIENT_ENCRYPT, data, sizeof(data), buf,
+				sizeof(buf));
+	err = n < 0 ? n : ruxc_send_client(c, buf, n);
+	c->encrypt_again = err && ++c->encrypt_tries < RUXC_ENCRYPT_TRIES;
+	if (err) {
+		dev_err_ratelimited(ruxc_dev_of(xd), "client %d: encryption request: enable failed (%d)%s\n",
+				    c->wcid, err,
+				    c->encrypt_again ? ", trying again" : "");
+		if (c->encrypt_again)
+			queue_delayed_work(system_long_wq, &xd->s.tick, TICK);
+		return;
+	}
+	first = !c->protected_tx;
+	if (first)
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: encryption request: encryption enabled\n",
+				     c->wcid);
+	c->protected_tx = true;
+	if (c->gip)
+		ruxc_gip_protected(c->gip);
+	if (first && c->sim)
+		ruxc_gip_sim_traffic(c->sim, 3);
+	ruxc_light_kick(xd);
+	ruxc_sound_kick(xd);
+}
+
+/*
+ * The client asks for encryption (after its link key): answer with the
+ * enable-encryption client command.
+ */
+static void ruxc_encrypt(struct ruxc_dev *xd, int wcid)
+{
+	struct ruxc_client *c = &xd->s.clients[wcid - 1];
 
 	xd->s.encrypt_requests++;
 	if (!c->used || c->remove_pending) {
@@ -996,26 +1043,8 @@ static void ruxc_encrypt(struct ruxc_dev *xd, int wcid)
 				     wcid);
 		return;
 	}
-	n = ruxc_client_command(xd->radio.addr, wcid, c->addr,
-				RUXC_CLIENT_ENCRYPT, data, sizeof(data), buf,
-				sizeof(buf));
-	err = n < 0 ? n : ruxc_send_client(c, buf, n);
-	if (err) {
-		dev_err_ratelimited(ruxc_dev_of(xd), "client %d: encryption request: enable failed (%d)\n",
-				    wcid, err);
-		return;
-	}
-	first = !c->protected_tx;
-	if (first)
-		dev_info(ruxc_dev_of(xd), "client %d: encryption request: encryption enabled\n",
-			 wcid);
-	c->protected_tx = true;
-	if (c->gip)
-		ruxc_gip_protected(c->gip);
-	if (first && c->sim)
-		ruxc_gip_sim_traffic(c->sim, 3);
-	ruxc_light_kick(xd);
-	ruxc_sound_kick(xd);
+	c->encrypt_tries = 0;
+	ruxc_encrypt_now(xd, c);
 }
 
 /* A data frame: counted per client, its GIP bytes to the GIP layer. */
@@ -1041,11 +1070,57 @@ static void ruxc_data(struct ruxc_dev *xd, const struct ruxc_rx_event *ev,
 	}
 	/* Told to switch off: the handshake would tell it to stay on. */
 	if (c->gip && ev->data_len && !c->off) {
+		bool given_up = c->gip->auth_given_up;
+
 		ruxc_gip_receive(c->gip, body, ev->data_len, ev->protected);
 		ruxc_client_show(c);
+		/* It announced itself again: watch its authentication again. */
+		if (given_up && !c->gip->auth_given_up)
+			ruxc_idle_kick(xd);
 		if (c->gip->headset_due)
 			ruxc_sound_kick(xd);
+		/* Does nothing if it is queued already. */
+		if (ruxc_gip_receiving(c->gip))
+			queue_delayed_work(system_long_wq, &xd->s.chunks,
+					   msecs_to_jiffies(RUXC_GIP_CHUNK_MS) + 1);
 	}
+}
+
+/* Acknowledge again what a controller stopped sending in the middle of. */
+static void ruxc_chunks_work(struct work_struct *work)
+{
+	struct ruxc_session *s = container_of(to_delayed_work(work),
+					      struct ruxc_session, chunks);
+	struct ruxc_dev *xd = container_of(s, struct ruxc_dev, s);
+	u64 ms, wait = 0;
+	int i;
+
+	mutex_lock(&s->lock);
+	/* The next chunk may be waiting already. */
+	if (READ_ONCE(s->ev_count)) {
+		mutex_unlock(&s->lock);
+		queue_delayed_work(system_long_wq, &s->chunks, 1);
+		return;
+	}
+	for (i = 0; i < RUXC_MAX_CLIENTS && !ruxc_gone(xd); i++) {
+		struct ruxc_client *c = &s->clients[i];
+
+		/* Not around a channel switch; a send takes time. */
+		ms = ruxc_channel_hold(xd);
+		if (ms) {
+			wait = ms;
+			break;
+		}
+		if (!c->used || c->remove_pending || c->off || !c->gip)
+			continue;
+		ms = ruxc_gip_chunk_step(c->gip);
+		if (ms)
+			wait = wait ? min(wait, ms) : ms;
+	}
+	mutex_unlock(&s->lock);
+	if (wait)
+		queue_delayed_work(system_long_wq, &s->chunks,
+				   msecs_to_jiffies(wait) + 1);
 }
 
 /* test_gip>1: pad A left to join again; once its slot is free it does. */
@@ -1085,8 +1160,8 @@ static int ruxc_remove(struct ruxc_dev *xd, int wcid)
 	if (err) {
 		xd->s.removal_failures++;
 		if (!c->remove_pending)
-			dev_err(ruxc_dev_of(xd), "client %d: removal failed (%d), retrying\n",
-				wcid, err);
+			dev_err_ratelimited(ruxc_dev_of(xd), "client %d: removal failed (%d), retrying\n",
+					    wcid, err);
 		c->remove_pending = true;
 		queue_delayed_work(system_long_wq, &xd->s.tick, TICK);
 		return err;
@@ -1162,26 +1237,28 @@ static void ruxc_associate(struct ruxc_dev *xd, const u8 *addr)
 	wcid = ruxc_find(xd, addr);
 	if (wcid) {
 		s->repeats++;
+		/* The receiver may still report the loss of the old link. */
+		ruxc_give_up(xd, wcid);
 		/* Its devices go now, even if the removal has to be retried. */
 		ruxc_gip_detach(xd, &s->clients[wcid - 1]);
 		if (s->clients[wcid - 1].remove_pending ||
 		    ruxc_remove(xd, wcid)) {
-			dev_info(dev, "repeated association request from ..:%02x: client %d not removed yet, ignored\n",
-				 addr[5], wcid);
+			dev_info_ratelimited(dev, "repeated association request from ..:%02x: client %d not removed yet, ignored\n",
+					     addr[5], wcid);
 			return;
 		}
 	}
 
 	i = ruxc_pick_slot(xd);
 	if (i < 0) {
-		dev_info(dev, "association request from ..:%02x: no free client slot\n",
-			 addr[5]);
+		dev_info_ratelimited(dev, "association request from ..:%02x: no free client slot\n",
+				     addr[5]);
 		return;
 	}
 	err = ruxc_add(xd, i + 1, addr);
 	if (err) {
-		dev_err(dev, "association request from ..:%02x: client %d failed: %d\n",
-			addr[5], i + 1, err);
+		dev_err_ratelimited(dev, "association request from ..:%02x: client %d failed: %d\n",
+				    addr[5], i + 1, err);
 		/* A repeat may have removed the only client. */
 		if (!s->pairing)
 			ruxc_update_led(xd);
@@ -1190,9 +1267,11 @@ static void ruxc_associate(struct ruxc_dev *xd, const u8 *addr)
 	if (!s->pairing)
 		ruxc_update_led(xd);
 	s->associations++;
-	ruxc_receiver_heard(xd->rx);
-	dev_info(dev, "%sassociation request from ..:%02x: client %d added, response sent\n",
-		 wcid ? "repeated " : "", addr[5], i + 1);
+	/* Without its crypto the receiver has another warning, which stays. */
+	if (s->crypto_ok)
+		ruxc_receiver_heard(xd->rx);
+	dev_info_ratelimited(dev, "%sassociation request from ..:%02x: client %d added, response sent\n",
+			     wcid ? "repeated " : "", addr[5], i + 1);
 	ruxc_gip_attach(xd, i + 1);
 	ruxc_idle_kick(xd);
 }
@@ -1211,8 +1290,8 @@ static void ruxc_client_left(struct ruxc_dev *xd, int wcid, const char *how)
 
 	if (!c->used || c->remove_pending) {
 		xd->s.unknown_client++;
-		dev_info(ruxc_dev_of(xd), "client %d %s: %s\n", wcid, how,
-			 c->used ? "removal already pending" : "not a client");
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d %s: %s\n", wcid, how,
+				     c->used ? "removal already pending" : "not a client");
 		return;
 	}
 
@@ -1224,15 +1303,15 @@ static void ruxc_client_left(struct ruxc_dev *xd, int wcid, const char *how)
 	 */
 	err = ruxc_pad_rumble_stop(c, true);
 	if (err <= 0)
-		dev_info(ruxc_dev_of(xd), "client %d: rumble stop %s as it left\n",
-			 wcid, err ? "not sent" : "sent");
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: rumble stop %s as it left\n",
+				     wcid, err ? "not sent" : "sent");
 	ruxc_gip_detach(xd, c);
 	ruxc_off_kick(xd);
 	if (ruxc_remove(xd, wcid))
 		return;
 	if (!xd->s.pairing)
 		ruxc_update_led(xd);
-	dev_info(ruxc_dev_of(xd), "client %d left (%s): removed\n", wcid, how);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d left (%s): removed\n", wcid, how);
 }
 
 static void ruxc_pair_request(struct ruxc_dev *xd, const u8 *addr)
@@ -1244,8 +1323,8 @@ static void ruxc_pair_request(struct ruxc_dev *xd, const u8 *addr)
 	len = ruxc_pair_response(xd->radio.addr, addr, resp, sizeof(resp));
 	err = ruxc_send_wlan(xd, resp, len);
 	if (err) {
-		dev_err(ruxc_dev_of(xd), "pair request from ..:%02x: response failed: %d\n",
-			addr[5], err);
+		dev_err_ratelimited(ruxc_dev_of(xd), "pair request from ..:%02x: response failed: %d\n",
+				    addr[5], err);
 		return;
 	}
 	xd->s.pair_responses++;
@@ -1253,9 +1332,9 @@ static void ruxc_pair_request(struct ruxc_dev *xd, const u8 *addr)
 		ruxc_pair_answered(&xd->s.pair_answers, addr,
 				   ruxc_now_ms(xd));
 	err = ruxc_pairing_off(xd);
-	dev_info(ruxc_dev_of(xd), "pair request from ..:%02x: pair response sent%s%s\n",
-		 addr[5], was ? ", pairing off" : " (pairing was off)",
-		 err ? " (receiver update failed, retrying)" : "");
+	dev_info_ratelimited(ruxc_dev_of(xd), "pair request from ..:%02x: pair response sent%s%s\n",
+			     addr[5], was ? ", pairing off" : " (pairing was off)",
+			     err ? " (receiver update failed, retrying)" : "");
 }
 
 static void ruxc_handle(struct ruxc_dev *xd, const struct ruxc_rx_event *ev)
@@ -1349,7 +1428,7 @@ static void ruxc_events_work(struct work_struct *work)
 
 /*
  * Every second while needed, and at a write to the "pairing" file: end the
- * pairing window at its deadline, then retry failed removals.
+ * pairing window at its deadline, then retry failed removals and encryptions.
  */
 static void ruxc_tick_work(struct work_struct *work)
 {
@@ -1390,13 +1469,21 @@ static void ruxc_tick_work(struct work_struct *work)
 			again = true;
 			break;
 		}
-		dev_info(ruxc_dev_of(xd), "client %d: removed on retry\n", i + 1);
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: removed on retry\n", i + 1);
 		if (!s->pairing)
 			ruxc_update_led(xd);
 		break;
 	}
 	for (; i < RUXC_MAX_CLIENTS; i++)
 		again |= s->clients[i].remove_pending;
+	for (i = 0; i < RUXC_MAX_CLIENTS; i++) {
+		struct ruxc_client *c = &s->clients[i];
+
+		if (!c->encrypt_again || c->remove_pending || c->off)
+			continue;
+		ruxc_encrypt_now(xd, c);
+		again |= c->encrypt_again;
+	}
 	again |= s->pairing || s->led_pending;
 	mutex_unlock(&s->lock);
 	ruxc_channel_kick(xd);
@@ -1423,12 +1510,13 @@ void ruxc_disconnect_kick(struct ruxc_dev *xd)
 
 /*
  * From now on client @c is being switched off. Its frames are ignored then, so
- * no key of its Chatpad may stay down, and there is no sound any more. The
- * controls of the controller itself keep their last state until it is removed.
+ * no button and no key of its Chatpad may stay down, and there is no sound any
+ * more.
  */
 static void ruxc_off_begin(struct ruxc_dev *xd, struct ruxc_client *c)
 {
 	c->off = true;
+	ruxc_pad_release(c);
 	ruxc_chatpad_stop(c);
 	ruxc_sound_remove(c);
 	/* Its leaving says nothing about the channel. */
@@ -1887,6 +1975,13 @@ void ruxc_test_sound(struct ruxc_dev *xd, u8 wcid, const u8 *addr,
 	ruxc_test_frame(xd, 0x4088, wcid, addr, gip, len);
 }
 
+/* The slot a synthetic pad got: not the first one if that rests. */
+static u8 ruxc_test_wcid(struct ruxc_dev *xd, const u8 *addr)
+{
+	guard(mutex)(&xd->s.lock);
+	return ruxc_find(xd, addr);
+}
+
 static void ruxc_test_work(struct work_struct *work)
 {
 	struct ruxc_session *s = container_of(to_delayed_work(work),
@@ -1912,20 +2007,22 @@ static void ruxc_test_work(struct work_struct *work)
 				sizeof(test_assoc));
 		break;
 	case 4:
-		ruxc_test_frame(xd, 0x0088, 2, test_pad_b, gip, sizeof(gip));
+		ruxc_test_frame(xd, 0x0088, ruxc_test_wcid(xd, test_pad_b),
+				test_pad_b, gip, sizeof(gip));
 		/* For another network: counted, not answered. */
 		ruxc_test_frame_to(xd, test_pad_b, 0x0000, 0xff, test_pad_a,
 				   test_assoc, sizeof(test_assoc));
 		break;
 	case 5:
-		ruxc_test_frame(xd, 0x0070, 2, test_pad_b, test_encrypt,
-				sizeof(test_encrypt));
+		ruxc_test_frame(xd, 0x0070, ruxc_test_wcid(xd, test_pad_b),
+				test_pad_b, test_encrypt, sizeof(test_encrypt));
 		break;
 	case 6:
-		ruxc_test_frame(xd, 0x00a0, 1, test_pad_a, NULL, 0);
+		ruxc_test_frame(xd, 0x00a0, ruxc_test_wcid(xd, test_pad_a),
+				test_pad_a, NULL, 0);
 		break;
 	case 7:
-		wcid = 2;
+		wcid = ruxc_test_wcid(xd, test_pad_b);
 		ruxc_test_event(xd, 0x0e, &wcid, 1);	/* client lost */
 		break;
 	case 8:
@@ -2000,6 +2097,7 @@ int ruxc_session_init(struct ruxc_dev *xd)
 	INIT_DELAYED_WORK(&s->light, ruxc_light_work);
 	INIT_DELAYED_WORK(&s->headsets, ruxc_headsets_work);
 	INIT_DELAYED_WORK(&s->chatpads, ruxc_chatpads_work);
+	INIT_DELAYED_WORK(&s->chunks, ruxc_chunks_work);
 	INIT_DELAYED_WORK(&s->off, ruxc_off_work);
 	INIT_DELAYED_WORK(&s->idle, ruxc_idle_work);
 	INIT_DELAYED_WORK(&s->channel_work, ruxc_channel_work);
@@ -2093,6 +2191,7 @@ void ruxc_session_stop(struct ruxc_dev *xd)
 	cancel_delayed_work_sync(&s->test);
 	cancel_work_sync(&s->events);
 	cancel_delayed_work_sync(&s->idle);	/* queued by the event work */
+	cancel_delayed_work_sync(&s->chunks);	/* as well */
 	cancel_delayed_work_sync(&s->off);	/* and this one also by those */
 	/* A notice of a sleep need not wait any longer. */
 	complete_all(&s->off_done);

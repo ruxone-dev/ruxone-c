@@ -65,7 +65,7 @@ static int ruxc_ff_play(struct input_dev *dev, void *data,
 		pad->strong = effect->u.rumble.strong_magnitude;
 		pad->weak = effect->u.rumble.weak_magnitude;
 		pad->ff_new = true;
-		mod_delayed_work(system_wq, &pad->xd->s.rumble, 0);
+		mod_delayed_work(system_percpu_wq, &pad->xd->s.rumble, 0);
 	}
 	spin_unlock_irqrestore(&ruxc_ff_lock, flags);
 	return 0;
@@ -138,9 +138,9 @@ void ruxc_pad_add(struct ruxc_dev *xd, struct ruxc_client *c,
 	if (err)
 		goto fail;	/* frees the memless state with the device */
 	c->pad = pad;
-	dev_info(ruxc_dev_of(xd), "client %d: input device %s registered (%04x:%04x version %04x)\n",
-		 c->wcid, dev_name(&in->dev), in->id.vendor, in->id.product,
-		 in->id.version);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: input device %s registered (%04x:%04x version %04x)\n",
+			     c->wcid, dev_name(&in->dev), in->id.vendor, in->id.product,
+			     in->id.version);
 	if (old)
 		ruxc_pad_free(xd, c, old);
 	return;
@@ -148,8 +148,8 @@ fail:
 	g->driver_data = old ? &old->data : NULL;
 	input_free_device(in);
 	kfree(pad);
-	dev_err(ruxc_dev_of(xd), "client %d: no input device (%d)\n", c->wcid,
-		err);
+	dev_err_ratelimited(ruxc_dev_of(xd), "client %d: no input device (%d)\n", c->wcid,
+			    err);
 }
 
 /* What a message did to the controls. @report: an input report. */
@@ -231,6 +231,20 @@ void ruxc_pad_input(struct ruxc_client *c, u8 cmd, const u8 *data,
 }
 
 /**
+ * ruxc_pad_release() - let go of every control of a client's input device
+ * @c: client that is being switched off, under the session lock
+ */
+void ruxc_pad_release(struct ruxc_client *c)
+{
+	struct ruxc_pad *pad = c->pad;
+
+	if (!pad)
+		return;
+	ruxc_gip_release(&pad->data, pad->input);
+	input_sync(pad->input);
+}
+
+/**
  * ruxc_pad_remove() - unregister a client's input device
  * @xd: device
  * @c: client, under the session lock (or after ruxc_session_stop())
@@ -254,9 +268,9 @@ static void ruxc_pad_free(struct ruxc_dev *xd, struct ruxc_client *c,
 	input_set_drvdata(pad->input, NULL);
 	spin_unlock_irq(&ruxc_ff_lock);
 	input_unregister_device(pad->input);
-	dev_info(ruxc_dev_of(xd), "client %d: input device removed (%u reports, %u refused, %u rumble packets, %u failed)\n",
-		 c->wcid, pad->reports, pad->refused, pad->rumbles,
-		 pad->rumble_failed);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: input device removed (%u reports, %u refused, %u rumble packets, %u failed)\n",
+			     c->wcid, pad->reports, pad->refused, pad->rumbles,
+			     pad->rumble_failed);
 	kfree(pad);
 }
 
@@ -383,7 +397,7 @@ void ruxc_rumble_kick(struct ruxc_dev *xd)
 
 	spin_lock_irqsave(&ruxc_ff_lock, flags);
 	if (xd->s.ff_on)
-		mod_delayed_work(system_wq, &xd->s.rumble, 0);
+		mod_delayed_work(system_percpu_wq, &xd->s.rumble, 0);
 	spin_unlock_irqrestore(&ruxc_ff_lock, flags);
 }
 
