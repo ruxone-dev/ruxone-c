@@ -1256,9 +1256,11 @@ static void ruxc_associate(struct ruxc_dev *xd, const u8 *addr)
 	if (!s->pairing)
 		ruxc_update_led(xd);
 	s->associations++;
-	ruxc_receiver_heard(xd->rx);
-	dev_info(dev, "%sassociation request from ..:%02x: client %d added, response sent\n",
-		 wcid ? "repeated " : "", addr[5], i + 1);
+	/* Without its crypto the receiver has another warning, which stays. */
+	if (s->crypto_ok)
+		ruxc_receiver_heard(xd->rx);
+	dev_info_ratelimited(dev, "%sassociation request from ..:%02x: client %d added, response sent\n",
+			     wcid ? "repeated " : "", addr[5], i + 1);
 	ruxc_gip_attach(xd, i + 1);
 	ruxc_idle_kick(xd);
 }
