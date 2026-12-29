@@ -5115,6 +5115,28 @@ static void ruxc_gip_keyless_not(struct kunit *test)
 	}
 }
 
+/* A stick that sends no keep-alives gets its three attempts, too. */
+static void ruxc_gip_stick_stalled(struct kunit *test)
+{
+	struct gip_link_test *t = gip_test_identified(test, RUXC_SIM_NOTHING);
+	int i;
+
+	t->qcount = 0;
+	t->c->gamepad = false;
+	t->c->class = RUXC_GP_CLASS_ARCADE_STICK;
+	t->c->stage = RUXC_GIP_POWERED;
+	t->c->auth_attempts = 0;
+	for (i = 0; i <= RUXC_GIP_AUTH_ATTEMPTS; i++) {
+		KUNIT_EXPECT_EQ(test, t->c->auth_attempts, i);
+		KUNIT_EXPECT_GT(test, ruxc_gip_auth_step(t->c), 0);
+		t->c->auth_moved -= msecs_to_jiffies(RUXC_GIP_AUTH_WAIT_MS) + 1;
+		ruxc_gip_auth_step(t->c);
+	}
+	KUNIT_EXPECT_EQ(test, t->c->stage, RUXC_GIP_AUTH_FAILED);
+	KUNIT_EXPECT_EQ(test, ruxc_gip_auth_step(t->c), 0);
+	KUNIT_EXPECT_EQ(test, t->readies, 0);
+}
+
 static void ruxc_gip_serial_known(struct kunit *test)
 {
 	struct gip_link_test *t = gip_test_serial_asked(test);
@@ -5332,6 +5354,7 @@ static struct kunit_case ruxc_gip_cases[] = {
 	KUNIT_CASE(ruxc_gip_keyless_version_1),
 	KUNIT_CASE(ruxc_gip_keyless_silent),
 	KUNIT_CASE(ruxc_gip_keyless_not),
+	KUNIT_CASE(ruxc_gip_stick_stalled),
 	KUNIT_CASE(ruxc_gip_serial_known),
 	KUNIT_CASE(ruxc_gip_serial_refused),
 	KUNIT_CASE(ruxc_gip_serial_attempts),

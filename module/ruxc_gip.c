@@ -11,9 +11,8 @@
  * message "complete" and the link key. Unlike xone, received packets are
  * not limited to the 58-byte send fragment (controllers send 122-byte
  * chunks), a frame is read for at most five packets, and a stalled or
- * failed exchange is restarted at the controller's keep-alive or, for a
- * gamepad or headset, after 3 s without one, at most three times per
- * controller session. See NOTICE.md.
+ * failed exchange is restarted at the controller's keep-alive or after 3 s
+ * without one, at most three times per controller session. See NOTICE.md.
  */
 #include <linux/device.h>
 #include <linux/errno.h>
@@ -1417,9 +1416,9 @@ static void ruxc_gip_keepalive(struct ruxc_gip_client *c)
  * ruxc_gip_auth_step() - go on with one that stopped answering
  * @c: client
  *
- * Starts an authentication of a gamepad or headset that has not moved for RUXC_GIP_AUTH_WAIT_MS,
- * starts it again or gives it up, as at a keep-alive. Not every controller
- * sends those.
+ * Starts an authentication that has not moved for RUXC_GIP_AUTH_WAIT_MS, starts
+ * it again or gives it up, as at a keep-alive. Not every controller sends
+ * those.
  *
  * Return: in how many ms to call it again, or 0.
  */
@@ -1427,11 +1426,7 @@ u64 ruxc_gip_auth_step(struct ruxc_gip_client *c)
 {
 	unsigned long due;
 
-	/* The rest is authenticated only at its own messages. */
-	if (!c->auth_late &&
-	    (ruxc_gip_connected(c) || c->auth_given_up ||
-	     (c->stage >= RUXC_GIP_IDENTIFIED && !c->gamepad &&
-	      !ruxc_gip_is_headset(c))))
+	if (!c->auth_late && (ruxc_gip_connected(c) || c->auth_given_up))
 		return 0;
 	if (c->stage < RUXC_GIP_POWERED)
 		return RUXC_GIP_AUTH_WAIT_MS;

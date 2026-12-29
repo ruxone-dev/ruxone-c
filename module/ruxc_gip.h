@@ -40,7 +40,7 @@ struct device;
 /* An announce this soon after an identify request is a repeat (xone). */
 #define RUXC_GIP_ANNOUNCE_MS	100
 /*
- * A gamepad's exchange that has not moved for this long is started again,
+ * An exchange that has not moved for this long is started again,
  * also if the controller sends no keep-alives (as ruxone-us). Those come
  * every second and are quicker.
  */
