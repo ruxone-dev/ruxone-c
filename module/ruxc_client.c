@@ -580,7 +580,10 @@ static bool ruxc_link_headset_room(void *ctx, unsigned int channels)
 
 static void ruxc_link_headset_on(void *ctx, const struct ruxc_headset *h)
 {
-	ruxc_sound_add(ctx, h);
+	struct ruxc_client *c = ctx;
+
+	c->sound_tries = 0;
+	ruxc_sound_add(c, h);
 }
 
 static void ruxc_link_headset_off(void *ctx)
@@ -642,6 +645,11 @@ static void ruxc_headsets_work(struct work_struct *work)
 		/* It gave up: another one may have waited for its place. */
 		if (busy && !ruxc_hs_busy(&c->gip->headset))
 			ms = 1;
+		if (ms)
+			wait = wait ? min(wait, ms) : ms;
+		if (c->gip->headset.state != RUXC_HS_RUNNING)
+			continue;
+		ms = ruxc_sound_again(c, &c->gip->headset, ruxc_now_ms(xd));
 		if (ms)
 			wait = wait ? min(wait, ms) : ms;
 	}

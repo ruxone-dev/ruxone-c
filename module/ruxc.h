@@ -111,6 +111,8 @@ struct ruxc_client {
 	struct ruxc_gp_keyboards keyboards;	/* registered for it */
 	bool types;		/* it may type, as last seen in "chatpad" */
 	struct ruxc_sound *sound;	/* of its headset (ruxc_sound.c) */
+	u8 sound_tries;		/* that failed to make it */
+	u64 sound_again_ms;	/* when to try again */
 	bool off_air;		/* test_gip: frames go to the simulation only */
 	unsigned int frames, frames_protected;
 };
@@ -359,6 +361,8 @@ void ruxc_chatpad_remove(struct ruxc_client *c);
 
 /* ruxc_sound.c */
 void ruxc_sound_add(struct ruxc_client *c, const struct ruxc_headset *h);
+u64 ruxc_sound_again(struct ruxc_client *c, const struct ruxc_headset *h,
+		     u64 now_ms);
 void ruxc_sound_remove(struct ruxc_client *c);
 void ruxc_sound_volume(struct ruxc_client *c,
 		       const struct ruxc_hs_volume *v);
