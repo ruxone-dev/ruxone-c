@@ -1351,10 +1351,11 @@ u64 ruxc_gip_headset_step(struct ruxc_gip_client *c, u64 now_ms)
 			c->link.events->headset_on(c->link.ctx, h);
 			break;
 		case RUXC_HS_GIVE_UP:
-			dev_info(c->link.dev, "client %d: headset without sound: %s\n",
-				 c->link.id, h->n_formats ?
-				 "no common audio format" :
-				 "it lists no audio format");
+			dev_info_ratelimited(c->link.dev, "client %d: headset without sound: %s\n",
+					     c->link.id, h->keyless ?
+					     "its link was not encrypted" : h->n_formats ?
+					     "no common audio format" :
+					     "it lists no audio format");
 			/* The device itself is still authenticated. */
 			if (!h->id && c->stage == RUXC_GIP_IDENTIFIED)
 				ruxc_gip_setup(c);

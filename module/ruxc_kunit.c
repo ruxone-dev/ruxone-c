@@ -5325,6 +5325,7 @@ static struct kunit_case ruxc_gip_cases[] = {
 	KUNIT_CASE(ruxc_gip_accessory_sim),
 	KUNIT_CASE(ruxc_hs_formats_table),
 	KUNIT_CASE(ruxc_hs_starts),
+	KUNIT_CASE(ruxc_hs_never_allowed),
 	KUNIT_CASE(ruxc_hs_silent_start),
 	KUNIT_CASE(ruxc_hs_other_format),
 	KUNIT_CASE(ruxc_hs_chat),

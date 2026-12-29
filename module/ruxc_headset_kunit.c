@@ -100,6 +100,29 @@ static void ruxc_hs_formats_table(struct kunit *test)
 	}
 }
 
+/* One without an encrypted link gives its place to another in the end. */
+static void ruxc_hs_never_allowed(struct kunit *test)
+{
+	static const u8 pairs[] = { 0x09, 0x10 };
+	struct ruxc_hs_allowed allowed = hs_test_all;
+	struct ruxc_headset h;
+
+	allowed.sound = false;
+	hs_test_new(&h, pairs, 1);
+	HS_STEP(&h, 10, "05:01");
+	HS_STEP(&h, 10, "08:020910");
+	HS_TELL(&h, 2, 0x09, 0x10);
+	HS_STEP(&h, 40, "05:00");
+	HS_TELL(&h, 3, 0x84, 0xe4, 0xb2, 0xe4, 0x80, 0, 0);
+	KUNIT_EXPECT_STREQ(test, hs_test_step(test, &h, &allowed, 30039),
+			   "wait 1");
+	KUNIT_EXPECT_TRUE(test, ruxc_hs_busy(&h));
+	KUNIT_EXPECT_STREQ(test, hs_test_step(test, &h, &allowed, 30040),
+			   "give up");
+	KUNIT_EXPECT_FALSE(test, ruxc_hs_busy(&h));
+	KUNIT_EXPECT_TRUE(test, h.keyless);
+}
+
 /* The steps of one that answers everything, then its volume. */
 static void ruxc_hs_starts(struct kunit *test)
 {
@@ -129,7 +152,7 @@ static void ruxc_hs_starts(struct kunit *test)
 	allowed = hs_test_all;
 	allowed.sound = false;
 	KUNIT_EXPECT_STREQ(test, hs_test_step(test, &h, &allowed, 540),
-			   "wait 0");
+			   "wait 29500");
 	HS_STEP(&h, 600, "on");
 	KUNIT_EXPECT_EQ(test, h.formats.out, 0x10);
 	KUNIT_EXPECT_EQ(test, h.volume.speaker, 0xe4);
