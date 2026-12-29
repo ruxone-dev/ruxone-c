@@ -1045,7 +1045,42 @@ static void ruxc_data(struct ruxc_dev *xd, const struct ruxc_rx_event *ev,
 		ruxc_client_show(c);
 		if (c->gip->headset_due)
 			ruxc_sound_kick(xd);
+		/* Does nothing if it is queued already. */
+		if (ruxc_gip_receiving(c->gip))
+			queue_delayed_work(system_long_wq, &xd->s.chunks,
+					   msecs_to_jiffies(RUXC_GIP_CHUNK_MS) + 1);
 	}
+}
+
+/* Acknowledge again what a controller stopped sending in the middle of. */
+static void ruxc_chunks_work(struct work_struct *work)
+{
+	struct ruxc_session *s = container_of(to_delayed_work(work),
+					      struct ruxc_session, chunks);
+	struct ruxc_dev *xd = container_of(s, struct ruxc_dev, s);
+	u64 ms, wait = 0;
+	int i;
+
+	mutex_lock(&s->lock);
+	for (i = 0; i < RUXC_MAX_CLIENTS && !ruxc_gone(xd); i++) {
+		struct ruxc_client *c = &s->clients[i];
+
+		/* Not around a channel switch; a send takes time. */
+		ms = ruxc_channel_hold(xd);
+		if (ms) {
+			wait = ms;
+			break;
+		}
+		if (!c->used || c->remove_pending || c->off || !c->gip)
+			continue;
+		ms = ruxc_gip_chunk_step(c->gip);
+		if (ms)
+			wait = wait ? min(wait, ms) : ms;
+	}
+	mutex_unlock(&s->lock);
+	if (wait)
+		queue_delayed_work(system_long_wq, &s->chunks,
+				   msecs_to_jiffies(wait) + 1);
 }
 
 /* test_gip>1: pad A left to join again; once its slot is free it does. */
@@ -2000,6 +2035,7 @@ int ruxc_session_init(struct ruxc_dev *xd)
 	INIT_DELAYED_WORK(&s->light, ruxc_light_work);
 	INIT_DELAYED_WORK(&s->headsets, ruxc_headsets_work);
 	INIT_DELAYED_WORK(&s->chatpads, ruxc_chatpads_work);
+	INIT_DELAYED_WORK(&s->chunks, ruxc_chunks_work);
 	INIT_DELAYED_WORK(&s->off, ruxc_off_work);
 	INIT_DELAYED_WORK(&s->idle, ruxc_idle_work);
 	INIT_DELAYED_WORK(&s->channel_work, ruxc_channel_work);
@@ -2093,6 +2129,7 @@ void ruxc_session_stop(struct ruxc_dev *xd)
 	cancel_delayed_work_sync(&s->test);
 	cancel_work_sync(&s->events);
 	cancel_delayed_work_sync(&s->idle);	/* queued by the event work */
+	cancel_delayed_work_sync(&s->chunks);	/* as well */
 	cancel_delayed_work_sync(&s->off);	/* and this one also by those */
 	/* A notice of a sleep need not wait any longer. */
 	complete_all(&s->off_done);

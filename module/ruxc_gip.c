@@ -213,16 +213,34 @@ void ruxc_gip_rx_clear(struct ruxc_gip_rx *rx)
 	rx->active = false;
 	rx->len = 0;
 	rx->received = 0;
+	rx->asked = false;
+	rx->repeats = 0;
 }
 
-static void ruxc_gip_rx_ack(const struct ruxc_gip_rx *rx,
-			    struct ruxc_gip_ack *ack)
+/* Tell the device how far it got; it goes on from there. */
+static int ruxc_gip_rx_ack(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack)
 {
 	ack->cmd = rx->cmd;
 	ack->client = rx->client;
 	ack->seq = rx->seq;
 	ack->length = rx->received;
 	ack->remaining = rx->len - rx->received;
+	rx->said = jiffies;
+	return RUXC_GIP_RX_ACK;
+}
+
+/*
+ * A chunk is missing before this one. The device sends everything after the
+ * acknowledged part again (xone), so this one is not kept. Those that were on
+ * their way already bring no further acknowledgment, or it would start over
+ * for each; ruxc_gip_rx_again() repeats a lost one.
+ */
+static int ruxc_gip_rx_gap(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack)
+{
+	if (rx->asked)
+		return RUXC_GIP_RX_PENDING;
+	rx->asked = true;
+	return ruxc_gip_rx_ack(rx, ack);
 }
 
 static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
@@ -242,10 +260,9 @@ static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
 			/* Our acknowledgment of the first chunk was lost. */
 			if (h->offset == rx->len && h->cmd == rx->cmd &&
 			    h->seq == rx->seq && opt == rx->opt &&
-			    ruxc_gip_rx_same(rx, 0, p, h->len)) {
-				ruxc_gip_rx_ack(rx, ack);
-				return RUXC_GIP_RX_ACK;
-			}
+			    ruxc_gip_rx_same(rx, 0, p, h->len))
+				return rx->asked ? RUXC_GIP_RX_PENDING :
+						   ruxc_gip_rx_ack(rx, ack);
 			/* Any other: it replaces the unfinished one, as in xone. */
 		}
 		ruxc_gip_rx_clear(rx);
@@ -265,28 +282,33 @@ static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
 		pos = h->offset;
 	}
 
-	/* A chunk we already have: acknowledge again. */
-	if (ruxc_gip_rx_same(rx, pos, p, h->len)) {
-		ruxc_gip_rx_ack(rx, ack);
-		return RUXC_GIP_RX_ACK;
-	}
-	if (pos != rx->received)
-		return -ERANGE;
-	if (pos + h->len > rx->len)
-		return -EMSGSIZE;
 	if (!h->len) {
-		if (start || rx->received != rx->len)
+		if (start)
 			return -EMSGSIZE;
+		/* Not by its offset: some devices send a wrong one (xone). */
+		if (rx->received != rx->len)
+			return ruxc_gip_rx_gap(rx, ack);
 		rx->active = false;
 		return RUXC_GIP_RX_COMPLETE;
 	}
+	if (pos + h->len > rx->len)
+		return -EMSGSIZE;
+	/* A chunk we already have: acknowledge again. */
+	if (ruxc_gip_rx_same(rx, pos, p, h->len))
+		return rx->asked ? RUXC_GIP_RX_PENDING :
+				   ruxc_gip_rx_ack(rx, ack);
+	if (pos > rx->received)
+		return ruxc_gip_rx_gap(rx, ack);
+	if (pos < rx->received)
+		return -ERANGE;
 	if (rx->buf)
 		memcpy(rx->buf + pos, p, h->len);
 	rx->received += h->len;
-	if ((h->opt & RUXC_GIP_OPT_ACK) || rx->received == rx->len) {
-		ruxc_gip_rx_ack(rx, ack);
-		return RUXC_GIP_RX_ACK;
-	}
+	rx->asked = false;
+	rx->repeats = 0;
+	rx->said = jiffies;
+	if ((h->opt & RUXC_GIP_OPT_ACK) || rx->received == rx->len)
+		return ruxc_gip_rx_ack(rx, ack);
 	return RUXC_GIP_RX_PENDING;
 }
 
@@ -299,7 +321,8 @@ static int ruxc_gip_rx_step(struct ruxc_gip_rx *rx,
  *
  * Any error drops the transfer: -EINVAL (not a chunk for this client),
  * -ENODATA (no start), -EEXIST (conflicts with the running transfer),
- * -ERANGE (out of order), -EMSGSIZE (bad length).
+ * -ERANGE (other bytes for a part that is there), -EMSGSIZE (bad length). A
+ * missing chunk is none: what came before it is acknowledged again.
  *
  * Return: RUXC_GIP_RX_PENDING, _ACK, _COMPLETE or a negative errno.
  */
@@ -311,6 +334,37 @@ int ruxc_gip_rx_accept(struct ruxc_gip_rx *rx, const struct ruxc_gip_hdr *h,
 	if (ret < 0)
 		ruxc_gip_rx_clear(rx);
 	return ret;
+}
+
+/**
+ * ruxc_gip_rx_again() - whether a transfer stands still
+ * @rx: reassembly state
+ * @ack: filled if it returns true
+ * @wait_ms: when to ask again, or 0: not before the next chunk
+ *
+ * A device waits for the acknowledgment of a chunk before it goes on, some
+ * after every one, and all of them before the empty chunk that ends a
+ * transfer. If the chunk or the acknowledgment was lost, it waits forever
+ * (xone).
+ *
+ * Return: true if @ack has to be sent (again).
+ */
+bool ruxc_gip_rx_again(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack,
+		       u64 *wait_ms)
+{
+	unsigned long due = rx->said + msecs_to_jiffies(RUXC_GIP_CHUNK_MS);
+
+	*wait_ms = 0;
+	if (!rx->active || rx->repeats >= RUXC_GIP_CHUNK_REPEATS)
+		return false;
+	if (time_before(jiffies, due)) {
+		*wait_ms = max(jiffies_to_msecs(due - jiffies), 1);
+		return false;
+	}
+	if (++rx->repeats < RUXC_GIP_CHUNK_REPEATS)
+		*wait_ms = RUXC_GIP_CHUNK_MS;
+	ruxc_gip_rx_ack(rx, ack);
+	return true;
 }
 
 /* ---- sending a chunked transfer ---- */
@@ -1401,6 +1455,73 @@ u64 ruxc_gip_auth_step(struct ruxc_gip_client *c)
 	       0 : RUXC_GIP_AUTH_WAIT_MS;
 }
 
+static bool ruxc_gip_transfer_waits(const struct ruxc_gip_rx *rx)
+{
+	return rx->active && rx->repeats < RUXC_GIP_CHUNK_REPEATS;
+}
+
+/* Whether ruxc_gip_chunk_step() has to be called: a transfer is under way. */
+bool ruxc_gip_receiving(const struct ruxc_gip_client *c)
+{
+	int i;
+
+	for (i = 0; i < RUXC_GIP_ACCESSORIES; i++)
+		if (ruxc_gip_transfer_waits(&c->accessories[i].rx))
+			return true;
+	return ruxc_gip_transfer_waits(&c->rx);
+}
+
+static u64 ruxc_gip_chunk_again(struct ruxc_gip_client *c,
+				struct ruxc_gip_rx *rx)
+{
+	struct ruxc_gip_ack ack;
+	u8 out[16];
+	u64 wait;
+	int n;
+
+	if (!ruxc_gip_rx_again(rx, &ack, &wait))
+		return wait;
+	dev_dbg(c->link.dev, "client %d: command %#04x stands still at %u of %u bytes, acknowledged again\n",
+		c->link.id, rx->cmd, rx->received, rx->len);
+	n = ruxc_gip_ack_encode(out, sizeof(out), &ack);
+	if (n > 0)
+		ruxc_gip_send(c, out, n);
+	return wait;
+}
+
+/**
+ * ruxc_gip_chunk_step() - acknowledge again what stands still
+ * @c: client
+ *
+ * For transfers from the controller and its accessories.
+ *
+ * Return: in how many ms to call it again, or 0.
+ */
+u64 ruxc_gip_chunk_step(struct ruxc_gip_client *c)
+{
+	u64 ms, wait = ruxc_gip_chunk_again(c, &c->rx);
+	int i;
+
+	for (i = 0; i < RUXC_GIP_ACCESSORIES; i++) {
+		ms = ruxc_gip_chunk_again(c, &c->accessories[i].rx);
+		if (ms)
+			wait = wait ? min(wait, ms) : ms;
+	}
+	return wait;
+}
+
+/*
+ * Whether an announce repeats the one before the last identify request, sent
+ * at @at. The LucidSound LS35X announces itself twice within a few ms; a
+ * second request makes it start over and leave after 2 s (xone). A later
+ * announce can mean that the request was lost.
+ */
+static bool ruxc_gip_announce_repeats(bool sent, unsigned long at)
+{
+	return sent && time_before(jiffies, at +
+				   msecs_to_jiffies(RUXC_GIP_ANNOUNCE_MS));
+}
+
 static void ruxc_gip_announce(struct ruxc_gip_client *c,
 			      const struct ruxc_gip_hdr *h, const u8 *p)
 {
@@ -1421,6 +1542,9 @@ static void ruxc_gip_announce(struct ruxc_gip_client *c,
 		return;
 	}
 
+	if (!ruxc_gip_connected(c) &&
+	    ruxc_gip_announce_repeats(c->identify_sent, c->t_identify))
+		return;
 	if (c->rx.active && c->stage < RUXC_GIP_IDENTIFIED) {
 		/*
 		 * The controller announces again about every 0.5 s while it
@@ -1476,6 +1600,8 @@ static void ruxc_gip_announce(struct ruxc_gip_client *c,
 		return;
 	}
 	c->stage = RUXC_GIP_IDENTIFY_REQUESTED;
+	c->identify_sent = true;
+	c->t_identify = jiffies;
 	c->chunk_since_announce = false;
 	if (first)
 		dev_info(c->link.dev, "client %d: announce %04x:%04x, firmware %u.%u.%u.%u: identify requested\n",
@@ -1699,6 +1825,9 @@ static void ruxc_gip_accessory_announce(struct ruxc_gip_client *c,
 		dev.product = get_unaligned_le16(p + 10);
 		dev.version = p[12] << 8 | p[14];
 	}
+	if (a->announced && !memcmp(&a->dev, &dev, sizeof(dev)) &&
+	    ruxc_gip_announce_repeats(a->identify_sent, a->t_identify))
+		return;
 	/*
 	 * The same one again stays attached and is asked again, as in xone
 	 * (which ignores the reply). Otherwise it is new or another one, or
@@ -1725,9 +1854,12 @@ static void ruxc_gip_accessory_announce(struct ruxc_gip_client *c,
 	n = ruxc_gip_encode(out, sizeof(out), RUXC_GIP_IDENTIFY,
 			    RUXC_GIP_OPT_INTERNAL | id,
 			    ruxc_gip_next(&c->seq), -1, NULL, 0);
-	if (n > 0 && !ruxc_gip_send(c, out, n))
+	if (n > 0 && !ruxc_gip_send(c, out, n)) {
+		a->identify_sent = true;
+		a->t_identify = jiffies;
 		dev_dbg(c->link.dev, "client %d: accessory %u asked to identify itself\n",
 			c->link.id, id);
+	}
 }
 
 /*

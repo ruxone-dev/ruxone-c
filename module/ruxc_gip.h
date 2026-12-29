@@ -37,6 +37,8 @@ struct device;
 #define RUXC_GIP_ACCESSORIES	15	/* GIP client ids 1 to 15 */
 #define RUXC_GIP_ACC_IDENTIFY	4096	/* largest identify reply of one */
 #define RUXC_GIP_AUTH_ATTEMPTS	3
+/* An announce this soon after an identify request is a repeat (xone). */
+#define RUXC_GIP_ANNOUNCE_MS	100
 /*
  * A gamepad's exchange that has not moved for this long is started again,
  * also if the controller sends no keep-alives (as ruxone-us). Those come
@@ -108,15 +110,24 @@ struct ruxc_gip_rx {
 	bool active;
 	u16 len, received;
 	u8 cmd, opt, seq;
+	bool asked;			/* told where a chunk is missing */
+	u8 repeats;			/* acknowledgments without progress */
+	unsigned long said;		/* jiffies: last one, or progress */
 };
 
 #define RUXC_GIP_RX_PENDING	0
 #define RUXC_GIP_RX_ACK	1	/* send @ack */
 #define RUXC_GIP_RX_COMPLETE	2	/* len bytes, in buf if set */
 
+/* A transfer that stands still is acknowledged again (xone). */
+#define RUXC_GIP_CHUNK_MS	100
+#define RUXC_GIP_CHUNK_REPEATS	5
+
 void ruxc_gip_rx_init(struct ruxc_gip_rx *rx, u8 client, u8 *buf, u16 cap);
 int ruxc_gip_rx_accept(struct ruxc_gip_rx *rx, const struct ruxc_gip_hdr *h,
 		       const u8 *payload, struct ruxc_gip_ack *ack);
+bool ruxc_gip_rx_again(struct ruxc_gip_rx *rx, struct ruxc_gip_ack *ack,
+		       u64 *wait_ms);
 void ruxc_gip_rx_clear(struct ruxc_gip_rx *rx);
 
 /* One chunked transfer to a client, driven by its acknowledgments. */
@@ -266,6 +277,8 @@ struct ruxc_gip_accessory {
 	bool attached;			/* identified, the driver knows it */
 	enum ruxc_gip_power power;
 	bool chunk_since_announce;	/* identify transfer still moving */
+	bool identify_sent;
+	unsigned long t_identify;	/* jiffies, of the last request */
 	struct ruxc_gip_id dev;
 	struct ruxc_gip_rx rx;		/* memory from announce to identify */
 };
@@ -283,6 +296,8 @@ struct ruxc_gip_client {
 	struct ruxc_gp_features feat;
 	struct ruxc_query query;	/* which controls it has */
 	unsigned long t_announce;	/* jiffies */
+	bool identify_sent;
+	unsigned long t_identify;	/* jiffies, of the last request */
 
 	bool chunk_since_announce;	/* identify transfer still moving */
 	bool setup_pending;		/* POWER or LED send failed */
@@ -335,6 +350,8 @@ int ruxc_gip_power_off(struct ruxc_gip_client *c);
 void ruxc_gip_accessories_allowed(struct ruxc_gip_client *c);
 void ruxc_gip_accessories_stop(struct ruxc_gip_client *c);
 u64 ruxc_gip_auth_step(struct ruxc_gip_client *c);
+bool ruxc_gip_receiving(const struct ruxc_gip_client *c);
+u64 ruxc_gip_chunk_step(struct ruxc_gip_client *c);
 u64 ruxc_gip_headset_step(struct ruxc_gip_client *c, u64 now_ms);
 void ruxc_gip_headset_want(struct ruxc_gip_client *c,
 			   const struct ruxc_hs_want *want);

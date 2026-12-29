@@ -156,6 +156,7 @@ struct ruxc_session {
 	bool ff_on;			/* under ruxc_ff_lock */
 	struct delayed_work light;	/* sends stored Guide lights */
 	bool light_on;			/* under ruxc_light_lock */
+	struct delayed_work chunks;	/* repeats acknowledgments */
 	struct delayed_work headsets;	/* starts them, sets their volume */
 	/* By slot, for the receive completion; the same as in the client. */
 	struct ruxc_sound __rcu *sound[RUXC_MAX_CLIENTS];
