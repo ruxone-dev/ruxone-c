@@ -44,7 +44,7 @@ Before publishing in the AUR: set `url` and the public source, refresh the check
 
 ## Fedora (COPR)
 
-`rpm/ruxone-c-dkms.spec` builds the `noarch` package `ruxone-c-dkms`, the same for Fedora 44 and 45, and a source package (`.src.rpm`) that COPR builds from. `packaging/ci-build.sh rpm` builds both. It is not in COPR yet; the project there is [`vectorwpl/ruxone`](https://copr.fedorainfracloud.org/coprs/vectorwpl/ruxone/).
+`rpm/ruxone-c-dkms.spec` builds the `noarch` package `ruxone-c-dkms`, the same for Fedora 44 and 45, and a source package (`.src.rpm`) that COPR builds from. `packaging/ci-build.sh rpm` builds both. The project in COPR is [`vectorwpl/ruxone`](https://copr.fedorainfracloud.org/coprs/vectorwpl/ruxone/), which has the package since 0.2.0. For each release, **New Build** there takes the address of the source package on the release page.
 
 - **Building the module:** after the installation the package lets DKMS build the module for every installed kernel that fits, and gives the reason for each other one. This happens in `%posttrans`, because the kernel headers can be installed after the package. Fedora's `dkms` brings the headers, which can bring a newer kernel with them. For a new kernel DKMS builds the module by itself.
 - **Updates and removal:** `%preun` removes the version from DKMS while its source is still there, also in an update.
@@ -52,7 +52,7 @@ Before publishing in the AUR: set `url` and the public source, refresh the check
 - **xone:** packages of xone in COPR are called `akmod-xone` or `kmod-xone`. Both provide `xone-kmod`, which this package conflicts with.
 - **Secure Boot:** the package prints the command that enrolls the certificate of DKMS. This was not tried.
 
-On 2026-12-29 the package was installed, updated to another version, updated together with the whole system from Fedora's first kernel, and removed, in clean containers of Fedora 44 and 45. The source package was built without network in both. Not tried: COPR itself, a real computer. Fedora's own `akmods` is the other way to rebuild a module; it was not tried.
+On 2026-12-29 the package was installed, updated to another version, updated together with the whole system from Fedora's first kernel, and removed, in clean containers of Fedora 44 and 45. The source package was built without network in both. On the same day 0.2.0 was installed from COPR in such containers, in exchange for ruxone, with `ruxoned` and the apps, and removed. The system has to be updated before a first installation: otherwise it can bring a new kernel whose boot image fails, because Fedora's `zstd` command does not fit the newer `libzstd` that comes along. Not tried: a real computer. Fedora's own `akmods` is the other way to rebuild a module; it was not tried.
 
 ## openSUSE (OBS)
 

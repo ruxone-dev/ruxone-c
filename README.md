@@ -80,7 +80,21 @@ Then restart the computer. Plugging the receiver in again is not always enough: 
 - **If the installer says that the boot images could not be built again,** do not restart yet. If it names a full disk, free space in `/boot`, otherwise update the whole system. Then run the installer again; it says when all is well.
 - **Secure Boot:** the kernel accepts the module only after you enroll the certificate of DKMS. The installer says how. This is untested.
 
-**Packages:** each [release](https://github.com/ruxone-dev/ruxone-c/releases) has `ruxone-c-dkms` for Arch and one for Debian and Ubuntu as files to download, and those after 0.1.0 also one for Fedora 44 and 45. They are not signed, and no distribution's repository has them yet, nor the AUR. For Fedora, `ruxoned` and the apps are [in COPR](https://github.com/ruxone-dev/ruxone-us/blob/main/docs/install.md#fedora-from-copr), but this driver is not yet. The Fedora package was installed, updated and removed in clean containers, and a new kernel got the module by itself; it was not yet used with a real receiver. It does not ask about the firmware: run `sudo ruxone-c-fetch-firmware --accept-terms` to accept Microsoft's terms and download it. Before you install a package, remove an installation from source with `scripts/uninstall.sh`. The Arch package needs `xone-dongle-firmware` from the AUR. The recipes and notes for other distributions are in [packaging](packaging/README.md).
+**Packages:** each [release](https://github.com/ruxone-dev/ruxone-c/releases) has `ruxone-c-dkms` for Arch and one for Debian and Ubuntu as files to download. They are not signed, and no distribution's repository has them yet, nor the AUR. For Fedora 44 and 45 the driver, `ruxoned` and the apps are [in COPR](#fedora-from-copr). Before you install a package, remove an installation from source with `scripts/uninstall.sh`. The Arch package needs `xone-dongle-firmware` from the AUR. The recipes and notes for other distributions are in [packaging](packaging/README.md).
+
+### Fedora, from COPR
+
+[COPR](https://copr.fedorainfracloud.org/coprs/vectorwpl/ruxone/) is Fedora's service for packages that are not part of Fedora itself. It signs them, and updates come with the others. The computer has to be up to date first: otherwise the new kernel that comes with the headers may get no boot image and does not start. So first run `sudo dnf upgrade --refresh` and restart. Then:
+
+```sh
+sudo dnf copr enable vectorwpl/ruxone
+sudo dnf install ruxone-c-dkms ruxoned ruxone-apps ruxone-controllers
+sudo ruxone-c-fetch-firmware --accept-terms
+```
+
+The last command accepts the [Microsoft Terms of Use](https://www.microsoft.com/en-us/legal/terms-of-use) and downloads the receiver's firmware from Microsoft. Leave it out if a firmware file is installed already. Then restart the computer. With Secure Boot, first enroll the certificate of DKMS with the command that the installation prints; this was not tried.
+
+If you installed the driver from source, remove it first with `scripts/uninstall.sh`. The packages were installed, updated and removed in clean containers, and a new kernel got the module by itself. This driver's package was not yet used with a real receiver on Fedora.
 
 ## Using it
 
