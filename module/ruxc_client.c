@@ -500,8 +500,8 @@ static bool ruxc_log_plug(struct ruxc_client *c)
 		return false;
 	if (c->plugs++ < RUXC_PLUGS_LOGGED)
 		return true;
-	dev_info(ruxc_dev_of(c->xd), "client %d: more accessory changes, not logged any more\n",
-		 c->wcid);
+	dev_info_ratelimited(ruxc_dev_of(c->xd), "client %d: more accessory changes, not logged any more\n",
+			     c->wcid);
 	return false;
 }
 
@@ -526,9 +526,9 @@ static bool ruxc_link_accessory(void *ctx, u8 id,
 		note = ", not used: a second one";
 
 	if (ruxc_log_plug(c))
-		dev_info(ruxc_dev_of(c->xd), "client %d: accessory %u attached: %s %04x:%04x version %04x%s\n",
-			 c->wcid, id, ruxc_gp_class_name(class), dev->vendor,
-			 dev->product, dev->version, note);
+		dev_info_ratelimited(ruxc_dev_of(c->xd), "client %d: accessory %u attached: %s %04x:%04x version %04x%s\n",
+				     c->wcid, id, ruxc_gp_class_name(class), dev->vendor,
+				     dev->product, dev->version, note);
 	return used;
 }
 
@@ -559,8 +559,8 @@ static void ruxc_link_accessory_gone(void *ctx, u8 id)
 	if (ruxc_chatpad_is(c, id))
 		ruxc_chatpad_remove(c);
 	if (ruxc_log_plug(c))
-		dev_info(ruxc_dev_of(c->xd), "client %d: accessory %u detached\n",
-			 c->wcid, id);
+		dev_info_ratelimited(ruxc_dev_of(c->xd), "client %d: accessory %u detached\n",
+				     c->wcid, id);
 }
 
 /* What the receiver carries of other controllers' headsets leaves room. */
@@ -823,8 +823,8 @@ static void ruxc_gip_detach(struct ruxc_dev *xd, struct ruxc_client *c)
 	if (c->used)
 		ruxc_channel_gone(xd, c->wcid);
 	if (c->used)
-		dev_info(ruxc_dev_of(xd), "client %d: %u data frames received, %u of them protected\n",
-			 c->wcid, c->frames, c->frames_protected);
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: %u data frames received, %u of them protected\n",
+				     c->wcid, c->frames, c->frames_protected);
 	ruxc_sound_remove(c);
 	/* Another headset may have waited for its place. */
 	if (c->gip && ruxc_hs_busy(&c->gip->headset))
@@ -836,9 +836,9 @@ static void ruxc_gip_detach(struct ruxc_dev *xd, struct ruxc_client *c)
 	ruxc_controller_remove(c);	/* after its children */
 	if (c->gip) {
 		if (c->gip->announces_ignored || c->gip->early_input)
-			dev_info(ruxc_dev_of(xd), "client %d: %u announces after the key ignored, %u input messages before it dropped\n",
-				 c->wcid, c->gip->announces_ignored,
-				 c->gip->early_input);
+			dev_info_ratelimited(ruxc_dev_of(xd), "client %d: %u announces after the key ignored, %u input messages before it dropped\n",
+					     c->wcid, c->gip->announces_ignored,
+					     c->gip->early_input);
 		ruxc_gip_client_wipe(c->gip);
 		kfree_sensitive(c->gip);
 		c->gip = NULL;
@@ -1149,8 +1149,8 @@ static int ruxc_remove(struct ruxc_dev *xd, int wcid)
 	if (err) {
 		xd->s.removal_failures++;
 		if (!c->remove_pending)
-			dev_err(ruxc_dev_of(xd), "client %d: removal failed (%d), retrying\n",
-				wcid, err);
+			dev_err_ratelimited(ruxc_dev_of(xd), "client %d: removal failed (%d), retrying\n",
+					    wcid, err);
 		c->remove_pending = true;
 		queue_delayed_work(system_long_wq, &xd->s.tick, TICK);
 		return err;
@@ -1232,22 +1232,22 @@ static void ruxc_associate(struct ruxc_dev *xd, const u8 *addr)
 		ruxc_gip_detach(xd, &s->clients[wcid - 1]);
 		if (s->clients[wcid - 1].remove_pending ||
 		    ruxc_remove(xd, wcid)) {
-			dev_info(dev, "repeated association request from ..:%02x: client %d not removed yet, ignored\n",
-				 addr[5], wcid);
+			dev_info_ratelimited(dev, "repeated association request from ..:%02x: client %d not removed yet, ignored\n",
+					     addr[5], wcid);
 			return;
 		}
 	}
 
 	i = ruxc_pick_slot(xd);
 	if (i < 0) {
-		dev_info(dev, "association request from ..:%02x: no free client slot\n",
-			 addr[5]);
+		dev_info_ratelimited(dev, "association request from ..:%02x: no free client slot\n",
+				     addr[5]);
 		return;
 	}
 	err = ruxc_add(xd, i + 1, addr);
 	if (err) {
-		dev_err(dev, "association request from ..:%02x: client %d failed: %d\n",
-			addr[5], i + 1, err);
+		dev_err_ratelimited(dev, "association request from ..:%02x: client %d failed: %d\n",
+				    addr[5], i + 1, err);
 		/* A repeat may have removed the only client. */
 		if (!s->pairing)
 			ruxc_update_led(xd);
@@ -1279,8 +1279,8 @@ static void ruxc_client_left(struct ruxc_dev *xd, int wcid, const char *how)
 
 	if (!c->used || c->remove_pending) {
 		xd->s.unknown_client++;
-		dev_info(ruxc_dev_of(xd), "client %d %s: %s\n", wcid, how,
-			 c->used ? "removal already pending" : "not a client");
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d %s: %s\n", wcid, how,
+				     c->used ? "removal already pending" : "not a client");
 		return;
 	}
 
@@ -1292,15 +1292,15 @@ static void ruxc_client_left(struct ruxc_dev *xd, int wcid, const char *how)
 	 */
 	err = ruxc_pad_rumble_stop(c, true);
 	if (err <= 0)
-		dev_info(ruxc_dev_of(xd), "client %d: rumble stop %s as it left\n",
-			 wcid, err ? "not sent" : "sent");
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: rumble stop %s as it left\n",
+				     wcid, err ? "not sent" : "sent");
 	ruxc_gip_detach(xd, c);
 	ruxc_off_kick(xd);
 	if (ruxc_remove(xd, wcid))
 		return;
 	if (!xd->s.pairing)
 		ruxc_update_led(xd);
-	dev_info(ruxc_dev_of(xd), "client %d left (%s): removed\n", wcid, how);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d left (%s): removed\n", wcid, how);
 }
 
 static void ruxc_pair_request(struct ruxc_dev *xd, const u8 *addr)
@@ -1312,8 +1312,8 @@ static void ruxc_pair_request(struct ruxc_dev *xd, const u8 *addr)
 	len = ruxc_pair_response(xd->radio.addr, addr, resp, sizeof(resp));
 	err = ruxc_send_wlan(xd, resp, len);
 	if (err) {
-		dev_err(ruxc_dev_of(xd), "pair request from ..:%02x: response failed: %d\n",
-			addr[5], err);
+		dev_err_ratelimited(ruxc_dev_of(xd), "pair request from ..:%02x: response failed: %d\n",
+				    addr[5], err);
 		return;
 	}
 	xd->s.pair_responses++;
@@ -1321,9 +1321,9 @@ static void ruxc_pair_request(struct ruxc_dev *xd, const u8 *addr)
 		ruxc_pair_answered(&xd->s.pair_answers, addr,
 				   ruxc_now_ms(xd));
 	err = ruxc_pairing_off(xd);
-	dev_info(ruxc_dev_of(xd), "pair request from ..:%02x: pair response sent%s%s\n",
-		 addr[5], was ? ", pairing off" : " (pairing was off)",
-		 err ? " (receiver update failed, retrying)" : "");
+	dev_info_ratelimited(ruxc_dev_of(xd), "pair request from ..:%02x: pair response sent%s%s\n",
+			     addr[5], was ? ", pairing off" : " (pairing was off)",
+			     err ? " (receiver update failed, retrying)" : "");
 }
 
 static void ruxc_handle(struct ruxc_dev *xd, const struct ruxc_rx_event *ev)
@@ -1458,7 +1458,7 @@ static void ruxc_tick_work(struct work_struct *work)
 			again = true;
 			break;
 		}
-		dev_info(ruxc_dev_of(xd), "client %d: removed on retry\n", i + 1);
+		dev_info_ratelimited(ruxc_dev_of(xd), "client %d: removed on retry\n", i + 1);
 		if (!s->pairing)
 			ruxc_update_led(xd);
 		break;

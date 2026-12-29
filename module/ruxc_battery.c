@@ -106,12 +106,12 @@ void ruxc_battery_add(struct ruxc_dev *xd, struct ruxc_client *c)
 		goto fail;
 	}
 	c->battery = b;
-	dev_info(ruxc_dev_of(xd), "client %d: battery %s registered\n",
-		 c->wcid, b->name);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: battery %s registered\n",
+			     c->wcid, b->name);
 	return;
 fail:
 	kfree(b);
-	dev_err(ruxc_dev_of(xd), "client %d: no battery (%d)\n", c->wcid, err);
+	dev_err_ratelimited(ruxc_dev_of(xd), "client %d: no battery (%d)\n", c->wcid, err);
 }
 
 /**
@@ -156,5 +156,5 @@ void ruxc_battery_remove(struct ruxc_dev *xd, struct ruxc_client *c)
 	c->battery = NULL;
 	power_supply_unregister(b->psy);
 	kfree(b);
-	dev_info(ruxc_dev_of(xd), "client %d: battery removed\n", c->wcid);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: battery removed\n", c->wcid);
 }

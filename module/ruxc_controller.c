@@ -488,8 +488,8 @@ void ruxc_controller_add(struct ruxc_dev *xd, struct ruxc_client *c,
 	c->controller = ctl;
 	return;
 fail:
-	dev_err(&xd->intf->dev, "client %d: no controller device (%d)\n",
-		c->wcid, err);
+	dev_err_ratelimited(&xd->intf->dev, "client %d: no controller device (%d)\n",
+			    c->wcid, err);
 }
 
 /* Parent of the input device, battery and light of client @c. */

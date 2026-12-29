@@ -156,8 +156,8 @@ void ruxc_channel_answered(struct ruxc_dev *xd, u8 wcid, u8 status,
 
 	if (p->move.on && number(p->move.to) == channel &&
 	    (u32)p->move.target == tsf_low)
-		dev_info(p->dev, "client %u: answered the channel move, status %u\n",
-			 wcid, status);
+		dev_info_ratelimited(p->dev, "client %u: answered the channel move, status %u\n",
+				     wcid, status);
 }
 
 /* An encrypted frame from slot @wcid, received after the last move. */

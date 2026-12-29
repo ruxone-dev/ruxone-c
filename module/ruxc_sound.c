@@ -762,11 +762,11 @@ void ruxc_sound_add(struct ruxc_client *c, const struct ruxc_headset *h)
 
 	c->sound = s;
 	rcu_assign_pointer(xd->s.sound[c->wcid - 1], s);
-	dev_info(ruxc_dev_of(xd), "client %d: headset sound on: card %d, plays %u Hz x%u, records %u Hz x%u\n",
-		 c->wcid, card->number, ruxc_hs_rate(s->formats.out),
-		 ruxc_hs_channels(s->formats.out),
-		 s->microphone ? ruxc_hs_rate(s->formats.in) : 0,
-		 s->microphone ? ruxc_hs_channels(s->formats.in) : 0);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: headset sound on: card %d, plays %u Hz x%u, records %u Hz x%u\n",
+			     c->wcid, card->number, ruxc_hs_rate(s->formats.out),
+			     ruxc_hs_channels(s->formats.out),
+			     s->microphone ? ruxc_hs_rate(s->formats.in) : 0,
+			     s->microphone ? ruxc_hs_channels(s->formats.in) : 0);
 	return;
 
 fail_card:
@@ -814,8 +814,8 @@ void ruxc_sound_remove(struct ruxc_client *c)
 	c->sound = NULL;
 	rcu_assign_pointer(xd->s.sound[c->wcid - 1], NULL);
 	ruxc_sound_halt(s);
-	dev_info(ruxc_dev_of(xd), "client %d: headset sound off (%u packets sent, %u dropped, %u failed, %u received)\n",
-		 c->wcid, s->sent, s->dropped, s->failed, s->recorded);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: headset sound off (%u packets sent, %u dropped, %u failed, %u received)\n",
+			     c->wcid, s->sent, s->dropped, s->failed, s->recorded);
 	snd_card_free_when_closed(s->card);
 }
 

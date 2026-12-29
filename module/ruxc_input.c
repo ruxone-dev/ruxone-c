@@ -138,9 +138,9 @@ void ruxc_pad_add(struct ruxc_dev *xd, struct ruxc_client *c,
 	if (err)
 		goto fail;	/* frees the memless state with the device */
 	c->pad = pad;
-	dev_info(ruxc_dev_of(xd), "client %d: input device %s registered (%04x:%04x version %04x)\n",
-		 c->wcid, dev_name(&in->dev), in->id.vendor, in->id.product,
-		 in->id.version);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: input device %s registered (%04x:%04x version %04x)\n",
+			     c->wcid, dev_name(&in->dev), in->id.vendor, in->id.product,
+			     in->id.version);
 	if (old)
 		ruxc_pad_free(xd, c, old);
 	return;
@@ -148,8 +148,8 @@ fail:
 	g->driver_data = old ? &old->data : NULL;
 	input_free_device(in);
 	kfree(pad);
-	dev_err(ruxc_dev_of(xd), "client %d: no input device (%d)\n", c->wcid,
-		err);
+	dev_err_ratelimited(ruxc_dev_of(xd), "client %d: no input device (%d)\n", c->wcid,
+			    err);
 }
 
 /* What a message did to the controls. @report: an input report. */
@@ -268,9 +268,9 @@ static void ruxc_pad_free(struct ruxc_dev *xd, struct ruxc_client *c,
 	input_set_drvdata(pad->input, NULL);
 	spin_unlock_irq(&ruxc_ff_lock);
 	input_unregister_device(pad->input);
-	dev_info(ruxc_dev_of(xd), "client %d: input device removed (%u reports, %u refused, %u rumble packets, %u failed)\n",
-		 c->wcid, pad->reports, pad->refused, pad->rumbles,
-		 pad->rumble_failed);
+	dev_info_ratelimited(ruxc_dev_of(xd), "client %d: input device removed (%u reports, %u refused, %u rumble packets, %u failed)\n",
+			     c->wcid, pad->reports, pad->refused, pad->rumbles,
+			     pad->rumble_failed);
 	kfree(pad);
 }
 
