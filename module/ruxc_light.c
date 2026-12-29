@@ -70,7 +70,7 @@ static void ruxc_light_want(struct ruxc_light *l, u8 mode, u8 brightness)
 		l->want.brightness = brightness;
 		l->pending = true;
 		if (l->xd->s.light_on)
-			mod_delayed_work(system_wq, &l->xd->s.light, 0);
+			mod_delayed_work(system_percpu_wq, &l->xd->s.light, 0);
 	}
 	spin_unlock_irqrestore(&ruxc_light_lock, flags);
 }
@@ -290,7 +290,7 @@ void ruxc_light_kick(struct ruxc_dev *xd)
 {
 	spin_lock_irq(&ruxc_light_lock);
 	if (xd->s.light_on)
-		mod_delayed_work(system_wq, &xd->s.light, 0);
+		mod_delayed_work(system_percpu_wq, &xd->s.light, 0);
 	spin_unlock_irq(&ruxc_light_lock);
 }
 

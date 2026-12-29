@@ -65,7 +65,7 @@ static int ruxc_ff_play(struct input_dev *dev, void *data,
 		pad->strong = effect->u.rumble.strong_magnitude;
 		pad->weak = effect->u.rumble.weak_magnitude;
 		pad->ff_new = true;
-		mod_delayed_work(system_wq, &pad->xd->s.rumble, 0);
+		mod_delayed_work(system_percpu_wq, &pad->xd->s.rumble, 0);
 	}
 	spin_unlock_irqrestore(&ruxc_ff_lock, flags);
 	return 0;
@@ -383,7 +383,7 @@ void ruxc_rumble_kick(struct ruxc_dev *xd)
 
 	spin_lock_irqsave(&ruxc_ff_lock, flags);
 	if (xd->s.ff_on)
-		mod_delayed_work(system_wq, &xd->s.rumble, 0);
+		mod_delayed_work(system_percpu_wq, &xd->s.rumble, 0);
 	spin_unlock_irqrestore(&ruxc_ff_lock, flags);
 }
 
