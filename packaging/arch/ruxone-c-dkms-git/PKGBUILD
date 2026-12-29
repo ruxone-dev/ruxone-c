@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Maintainer: ruxone-c maintainers <ruxone.dev@gmail.com>
 pkgname=ruxone-c-dkms-git
-pkgver=0.1.0.r0.g0000000
+pkgver=0.2.0.r0.g0000000
 pkgrel=1
 pkgdesc='Kernel module for the Xbox Wireless Adapter (DKMS, development version)'
 url=https://github.com/ruxone-dev/ruxone-c
