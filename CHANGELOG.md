@@ -2,7 +2,7 @@
 
 ## 0.2.1 (2026-12-30)
 
-Only the packages and the installer changed. The driver itself is the same as in 0.2.0.
+Only the packages and the installer changed. The driver itself is the same as in 0.2.0. On openSUSE, if you installed 0.2.0 or earlier, run `sudo systemctl enable --now dkms.service` once, or the driver is missing after a kernel update.
 
 ### Fixes
 
