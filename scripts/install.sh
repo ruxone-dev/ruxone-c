@@ -238,6 +238,15 @@ if [[ $(mokutil --sb-state 2>/dev/null) == *'SecureBoot enabled'* &&
   echo 'Secure Boot is on. The kernel loads the module only after you enroll the certificate of DKMS once.'
   echo 'DKMS names it above as "Public certificate (MOK)": sudo mokutil --import FILE, then restart and confirm.'
 fi
+# openSUSE does not run the kernel hook of DKMS, and its service, which builds
+# the modules at the next start instead, is off there.
+if grep -qE '^ID="?opensuse' /etc/os-release && [[ $(systemctl is-enabled dkms.service 2>/dev/null) != enabled ]]; then
+  if sudo systemctl enable --quiet dkms.service; then
+    echo 'Switched on dkms.service, so that DKMS builds ruxone-c for a new kernel at its first start.'
+  else
+    echo 'dkms.service could not be switched on. After each kernel update, restart and run: sudo dkms autoinstall' >&2
+  fi
+fi
 # On some systems (Fedora) DKMS then builds the boot images again. It only prints
 # when that fails and still reports success.
 log=/var/lib/dkms/post_transaction.log

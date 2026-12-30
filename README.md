@@ -44,7 +44,7 @@ The battery appears in UPower, where desktops read it. The module has status fil
 
 **The packaging is new.** On a real computer with a real receiver it was installed, used and removed on one laptop, from source on Fedora 45 and from the packages on Arch and Xubuntu 26.10. The Arch packages were also installed on one PC. Other than that it was built, installed, updated and removed in containers. In VMs with a simulated receiver it was installed and removed on Fedora and Arch and the module started by itself; on Fedora it was also built again after a kernel update. The packages were installed, installed again while in use, and removed in VMs with Arch and Ubuntu 26.04. On a real computer, updates to a newer version, Secure Boot and other distributions are untested.
 
-ruxone-c is built on your machine by DKMS, and again after each kernel update. It needs Linux 7.0 or newer, or an up-to-date 6.18:
+ruxone-c is built on your machine by DKMS, and again after each kernel update. It needs an up-to-date Linux 6.18 or 7.0, or a newer one:
 
 | Distribution (checked 2026-12-22, x86-64) | Kernel | ruxone-c |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ ruxone-c is built on your machine by DKMS, and again after each kernel update. I
 | Fedora 45 | 7.3.10 | Builds and installs |
 | Fedora 44 | 7.3.10 | Builds and installs. Not with its first kernel, 6.19.10: update the system |
 | Ubuntu 26.10 | 7.3.0-23 | Builds and installs |
-| Ubuntu 26.04 | 7.0.0-56 | Builds and installs |
+| Ubuntu 26.04 | 7.0.0-56 | Builds and installs. Not with its first kernel, 7.0.0-14: update the system |
 | openSUSE Tumbleweed | 7.3.9 | Builds and installs |
 | Debian testing | 7.3.9 | Builds and installs |
 | Debian 13, openSUSE Leap 16.0 | 6.12 | No: kernel too old |
@@ -77,6 +77,7 @@ Then restart the computer. Plugging the receiver in again is not always enough: 
 - **To keep an installed ruxone-c from loading,** put `install ruxone_c /bin/false` in a file in `/etc/modprobe.d`. A `blacklist` line is not enough.
 - **Other installed kernels** get ruxone-c at their next update, or with `sudo dkms autoinstall -k <kernel release>`.
 - **After a kernel update** with a failed build, `/var/lib/dkms/ruxone-c/<version>/build/make.log` has the reason. `sudo dkms autoinstall -k <new kernel release>` tries again.
+- **openSUSE** builds the module for a new kernel only at the first start of that kernel, with `dkms.service`, which is off by default. The installer switches it on; removing ruxone-c leaves it on. If the receiver is plugged in and does not work at that start, restart once more: another driver can take it before the module is built. That case was not tried. If you installed version 0.2.0 or earlier, run `sudo systemctl enable --now dkms.service` once, or the driver is missing after a kernel update.
 - **If the installer says that the boot images could not be built again,** do not restart yet. If it names a full disk, free space in `/boot`, otherwise update the whole system. Then run the installer again; it says when all is well.
 - **Secure Boot:** the kernel accepts the module only after you enroll the certificate of DKMS. The installer says how. This is untested.
 
@@ -200,7 +201,7 @@ Read Microsoft's terms before using `--accept-terms`. The local `firmware/` outp
 
 ## Build
 
-Needs Linux 7.0 or newer, or an up-to-date 6.18, the headers of the target kernel (`kernel-devel` on Fedora) and the firmware installed as `/lib/firmware/xone_dongle_<pid>.bin` for your receiver's USB product ID, for example `xone_dongle_02fe.bin` (see [Loading and removing](#loading-and-removing)):
+Needs an up-to-date Linux 6.18 or 7.0, or a newer one, the headers of the target kernel (`kernel-devel` on Fedora) and the firmware installed as `/lib/firmware/xone_dongle_<pid>.bin` for your receiver's USB product ID, for example `xone_dongle_02fe.bin` (see [Loading and removing](#loading-and-removing)):
 
 ```sh
 make -C module                  # builds module/ruxone_c.ko
