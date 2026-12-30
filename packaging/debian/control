@@ -17,4 +17,4 @@ Description: kernel module for the Xbox Wireless Adapter (DKMS)
  ruxone-c drives Microsoft's Xbox Wireless receivers and the controllers that
  connect to them. DKMS builds the module on this machine.
  .
- It needs Linux 7.0 or newer, or an up-to-date 6.18.
+ It needs an up-to-date Linux 6.18 or 7.0, or a newer one.

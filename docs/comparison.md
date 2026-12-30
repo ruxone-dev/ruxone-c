@@ -21,7 +21,7 @@ All three drive Microsoft's Xbox Wireless receiver. They share one goal, the sam
 | --- | --- | --- | --- |
 | What it is | Kernel module in C | Service in Rust, without a kernel module | Kernel module in Rust with a small C shim |
 | Use it for | Backup where ruxone cannot be built | Everyday use without a kernel module | **Start here,** if your distribution can build it |
-| Needs | Linux 7.0 or newer, or an up-to-date 6.18. [Which distributions](../README.md#installing) | systemd. No kernel headers | Linux 7.2 or newer with Rust support, and the exact compiler that built the kernel |
+| Needs | An up-to-date Linux 6.18 or 7.0, or a newer one. [Which distributions](../README.md#installing) | systemd. No kernel headers | Linux 7.2 or newer with Rust support, and the exact compiler that built the kernel |
 | After a kernel update | DKMS rebuilds the module | Nothing to do | DKMS rebuilds the module, if the matching compiler is installed |
 | Tried with real hardware | In virtual machines and on one laptop, with one `045e:02fe` receiver, an Xbox One and a Series S controller together. On one PC with the Series S | The same receiver and controllers, in a virtual machine and on one PC | The same receiver and controllers, in virtual machines, on one laptop and on one PC |
 | Pairing | Tried with a Series S that the receiver already knew | Tried with both controllers | As ruxone-c |

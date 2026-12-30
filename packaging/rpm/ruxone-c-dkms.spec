@@ -33,7 +33,7 @@ ruxone-c drives Microsoft's Xbox Wireless receivers and the controllers that
 connect to them. DKMS builds the module on this computer, and again for each new
 kernel.
 
-It needs Linux 7.0 or newer, or an up-to-date 6.18.
+It needs an up-to-date Linux 6.18 or 7.0, or a newer one.
 
 The receiver needs firmware from Microsoft, which this package does not contain.
 To accept Microsoft's Terms of Use and download it, run

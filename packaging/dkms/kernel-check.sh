@@ -22,7 +22,7 @@ TEXT
 }
 
 too_old() {
-  echo "Kernel $1: too old. ruxone-c needs Linux 7.0 or newer, or an up-to-date 6.18." >&2
+  echo "Kernel $1: too old. ruxone-c needs an up-to-date Linux 6.18 or 7.0, or a newer one. Update the system and restart." >&2
 }
 
 # Whether kernel $1 with build directory $2 has what ruxone-c needs, else the
@@ -47,10 +47,13 @@ check() {
   fi
   # Headers in a place not known here: let the compiler decide.
   [[ -r $kdir/include/linux/slab.h ]] || return 0
-  # Two things ruxone-c uses that Linux 7.0 has. Stable updates bring the first
-  # to older series too, but only 6.18 has both.
+  # Three things ruxone-c uses. Linux 7.0 has the first two; stable updates bring
+  # the first to older series too, but only 6.18 has both. The third came with
+  # 7.1 and with stable updates such as 7.0.10; first seen missing in Ubuntu
+  # 26.04's first kernel, 7.0.0-14.
   if ! grep -qw kzalloc_obj "$kdir/include/linux/slab.h" ||
-      ! grep -qs '^struct sha256_ctx {' "$kdir/include/crypto/sha2.h"; then
+      ! grep -qs '^struct sha256_ctx {' "$kdir/include/crypto/sha2.h" ||
+      ! grep -qsw hid_safe_input_report "$kdir/include/linux/hid.h"; then
     too_old "$release"
     return 1
   fi
