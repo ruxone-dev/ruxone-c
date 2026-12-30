@@ -16,7 +16,8 @@ if [ "$1" = configure ] && ! ls /usr/lib/firmware/xone_dongle_*.bin >/dev/null 2
     echo '  sudo ruxone-c-fetch-firmware --accept-terms' >&2
   fi
 fi
-db_stop
+# No db_stop: DKMS may ask for a password for the certificate of Secure Boot on
+# Ubuntu, and waits forever when debconf no longer answers.
 
 if [ "$1" = configure ]; then
   # DKMS names only its log when a build fails, so say why beforehand.
