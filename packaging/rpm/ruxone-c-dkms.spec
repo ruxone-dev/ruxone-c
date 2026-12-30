@@ -2,7 +2,7 @@
 # For Fedora, also in COPR. It holds the source of the module, which DKMS builds
 # on the user's computer (packaging/README.md).
 Name:           ruxone-c-dkms
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        Kernel module for the Xbox Wireless Adapter, built by DKMS
 License:        GPL-2.0-or-later
@@ -103,5 +103,5 @@ fi
 %{tree}/
 
 %changelog
-* Tue Dec 29 2026 ruxone-c maintainers <ruxone.dev@gmail.com> - 0.2.0-1
+* Wed Dec 30 2026 ruxone-c maintainers <ruxone.dev@gmail.com> - 0.2.1-1
 - See CHANGELOG.md in the source archive.
