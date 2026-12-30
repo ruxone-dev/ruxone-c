@@ -77,7 +77,7 @@ Then restart the computer. Plugging the receiver in again is not always enough: 
 - **To keep an installed ruxone-c from loading,** put `install ruxone_c /bin/false` in a file in `/etc/modprobe.d`. A `blacklist` line is not enough.
 - **Other installed kernels** get ruxone-c at their next update, or with `sudo dkms autoinstall -k <kernel release>`.
 - **After a kernel update** with a failed build, `/var/lib/dkms/ruxone-c/<version>/build/make.log` has the reason. `sudo dkms autoinstall -k <new kernel release>` tries again.
-- **openSUSE** builds the module for a new kernel only at the first start of that kernel, with `dkms.service`, which is off by default. The installer switches it on; removing ruxone-c leaves it on. If you installed version 0.2.0 or earlier, run `sudo systemctl enable --now dkms.service` once, or the driver is missing after a kernel update.
+- **openSUSE** builds the module for a new kernel only at the first start of that kernel, with `dkms.service`, which is off by default. The installer switches it on; removing ruxone-c leaves it on. If the receiver is plugged in and does not work at that start, restart once more: another driver can take it before the module is built. That case was not tried. If you installed version 0.2.0 or earlier, run `sudo systemctl enable --now dkms.service` once, or the driver is missing after a kernel update.
 - **If the installer says that the boot images could not be built again,** do not restart yet. If it names a full disk, free space in `/boot`, otherwise update the whole system. Then run the installer again; it says when all is well.
 - **Secure Boot:** the kernel accepts the module only after you enroll the certificate of DKMS. The installer says how. This is untested.
 
