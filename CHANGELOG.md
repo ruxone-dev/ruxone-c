@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 (2026-12-30)
+
+Only the packages and the installer changed. The driver itself is the same as in 0.2.0.
+
+### Fixes
+
+- Name a kernel that is too old because of its HID code [608f90d]
+- Build the module for a new kernel on openSUSE [003f6c0]
+- Keep the installation on Ubuntu with Secure Boot from hanging [ab9277e]
+
+<!-- commits up to 7625c0fd79360696267a45cc31da1bf50af3a652 -->
+
 ## 0.2.0 (2026-12-29)
 
 Install it, then restart the PC: until then the old driver stays loaded. Tried on one Arch Linux PC with the slim receiver, a Series S and an Xbox One. What is marked hardware-unverified was tried with simulated devices only.
