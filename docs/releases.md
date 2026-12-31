@@ -18,7 +18,7 @@ If a build fails, nothing is published. Re-run the failed jobs (after 3 days all
 | Files with the version, also those of the DKMS configuration and each package recipe | `[[version]]` in `scripts/release.toml`; `scripts/release.py check` fails when they differ |
 | What the changelog shows, and how | `cliff.toml`, the same in all four repositories |
 
-**Set up once:** repository Settings > Actions > General > Workflow permissions: turn on **Allow GitHub Actions to create and approve pull requests**. Under Settings > Environments, make `release` with yourself as required reviewer and only the branch `main`. Without it GitHub makes an environment that asks nobody. No access token or secret is needed.
+**Set up once:** repository Settings > Actions > General > Workflow permissions: turn on **Allow GitHub Actions to create and approve pull requests**. Under Settings > Environments, make `release` with yourself as required reviewer and only the branch `main`. Without it GitHub makes an environment that asks nobody. No access token or secret is needed for the release itself. After it, Fedora COPR and the openSUSE Build Service fetch the new version; [Package registries](https://github.com/ruxone-dev/ruxone-us/blob/main/packaging/README.md#package-registries) of ruxone-us says how that works and what to do when it fails.
 
 Before the first release, also turn on Settings > General > Releases > **Enable release immutability**. GitHub then locks the tag and the files of each release and signs a record of them, which `gh release verify vVERSION` checks. Nothing can be added to such a release later. The packages themselves are not signed.
 

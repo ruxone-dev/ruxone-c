@@ -44,7 +44,7 @@ Before publishing in the AUR: set `url` and the public source, refresh the check
 
 ## Fedora (COPR)
 
-`rpm/ruxone-c-dkms.spec` builds the `noarch` package `ruxone-c-dkms`, the same for Fedora 44 and 45, and a source package (`.src.rpm`) that COPR builds from. `packaging/ci-build.sh rpm` builds both. The project in COPR is [`vectorwpl/ruxone`](https://copr.fedorainfracloud.org/coprs/vectorwpl/ruxone/), which has the package since 0.2.0. For each release, **New Build** there takes the address of the source package on the release page.
+`rpm/ruxone-c-dkms.spec` builds the `noarch` package `ruxone-c-dkms`, the same for Fedora 44 and 45, and a source package (`.src.rpm`) that COPR builds from. `packaging/ci-build.sh rpm` builds both. The project in COPR is [`vectorwpl/ruxone`](https://copr.fedorainfracloud.org/coprs/vectorwpl/ruxone/), which has the package since 0.2.0. It fetches each release [by itself](https://github.com/ruxone-dev/ruxone-us/blob/main/packaging/README.md#package-registries).
 
 - **Building the module:** after the installation the package lets DKMS build the module for every installed kernel that fits, and gives the reason for each other one. This happens in `%posttrans`, because the kernel headers can be installed after the package. Fedora's `dkms` brings the headers, which can bring a newer kernel with them. For a new kernel DKMS builds the module by itself.
 - **Updates and removal:** `%preun` removes the version from DKMS while its source is still there, also in an update.
